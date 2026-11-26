@@ -83,6 +83,33 @@ fn probe_dimensions(format: ImageFormat, data: &[u8]) -> Result<(u32, u32), Erro
     }
 }
 
+/// How a JPEG stores its samples, as far as a writer that passes the bytes
+/// through untouched is concerned.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum JpegSamples {
+    /// One component per pixel.
+    Gray,
+    /// Three YCbCr components: what PDF's `/DeviceRGB` with `/DCTDecode`
+    /// decodes by default.
+    YCbCr,
+    /// Anything else (RGB-, CMYK- or YCCK-coded): the bytes cannot be
+    /// handed to another format as-is and must be decoded to RGB first.
+    NeedsConversion,
+}
+
+/// Classify a JPEG by the colour space its samples are stored in.
+pub(crate) fn jpeg_samples(data: &[u8]) -> Result<JpegSamples, Error> {
+    use zune_jpeg::zune_core::colorspace::ColorSpace;
+    let mut dec = zune_jpeg::JpegDecoder::new(data);
+    dec.decode_headers()
+        .map_err(|e| Error::LogoDecode(e.to_string()))?;
+    Ok(match dec.get_input_colorspace() {
+        Some(ColorSpace::Luma) => JpegSamples::Gray,
+        Some(ColorSpace::YCbCr) => JpegSamples::YCbCr,
+        _ => JpegSamples::NeedsConversion,
+    })
+}
+
 /// Fully decode to interleaved RGBA8.
 pub fn decode_rgba(format: ImageFormat, data: &[u8]) -> Result<(u32, u32, Vec<u8>), Error> {
     match format {
