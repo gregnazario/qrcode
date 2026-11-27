@@ -65,13 +65,30 @@ pub fn write(scene: &VectorScene) -> Vec<u8> {
         let _ = writeln!(out, "/QKS{i} {shading} def");
     }
 
-    if let Some(Fill::Solid(c)) = &scene.background {
-        // The backdrop for the background itself is white paper, not the
-        // background color (blending a color against itself is a no-op).
-        set_color(&blend_over(*c, Rgba::WHITE), &mut out);
-        let _ = writeln!(out, "0 0 {s:.3} {s:.3} rectfill");
-    } else {
-        // transparent background: leave unpainted (white paper)
+    match &scene.background {
+        Some(Fill::Solid(c)) => {
+            // The backdrop for the background itself is white paper, not the
+            // background color (blending a color against itself is a no-op).
+            set_color(&blend_over(*c, Rgba::WHITE), &mut out);
+            let _ = writeln!(out, "0 0 {s:.3} {s:.3} rectfill");
+        }
+        Some(g @ (Fill::LinearGradient { .. } | Fill::RadialGradient { .. })) => {
+            // The same shading the other writers give this background,
+            // painted through a clip of the whole page. `grads` lists the
+            // background first, but look it up rather than assume.
+            let i = grads
+                .iter()
+                .position(|other| *other == g)
+                .expect("background gradient collected");
+            let _ = writeln!(
+                out,
+                "gsave newpath 0 0 moveto {s:.3} 0 lineto {s:.3} {s:.3} lineto 0 {s:.3} lineto closepath clip"
+            );
+            let _ = writeln!(out, "QKS{i} shfill");
+            let _ = writeln!(out, "grestore");
+        }
+        // Transparent background: leave unpainted (white paper).
+        None => {}
     }
 
     // Gradient items paint through a clip of the just-built path. PostScript
