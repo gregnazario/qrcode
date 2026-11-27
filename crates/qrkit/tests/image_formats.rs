@@ -297,3 +297,22 @@ fn kitty_single_chunk_transmission_terminates() {
         "single-chunk transmission must carry m=0 (terminates): {only:?}"
     );
 }
+
+#[test]
+fn sixel_keeps_pure_black_and_white() {
+    // 2x6: left column black, right column white. The palette must carry
+    // the colours actually present. (It used to carry the centre of each
+    // quantization bucket, which turned white into cream and black into a
+    // bluish dark gray, so every sixel QR sat in a cream box.)
+    let mut rgba = Vec::new();
+    for _ in 0..6 {
+        rgba.extend_from_slice(&[0, 0, 0, 255]);
+        rgba.extend_from_slice(&[255, 255, 255, 255]);
+    }
+    let out = String::from_utf8(sixel::encode(&rgba, 2, 6)).unwrap();
+    assert!(out.contains("#0;2;0;0;0"), "black must be black: {out}");
+    assert!(
+        out.contains("#1;2;100;100;100"),
+        "white must be white: {out}"
+    );
+}

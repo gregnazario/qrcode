@@ -27,27 +27,44 @@ pub fn write(scene: &VectorScene, px_per_module: u32) -> Vec<u8> {
     encode(&opaque, pm.width() as usize, pm.height() as usize)
 }
 
-/// Quantize `rgba` (w×h, row-major) and encode as a sixel byte stream.
+/// Quantize `rgba` (w×h, row-major, straight alpha) and encode as a sixel
+/// byte stream.
 pub fn encode(rgba: &[u8], w: usize, h: usize) -> Vec<u8> {
     // ---- quantize: 256 uniform RGB buckets (8 red x 8 green x 4 blue) ----
     let bucket = |p: &[u8]| -> usize {
         ((p[0] as usize >> 5) << 5) | ((p[1] as usize >> 5) << 2) | (p[2] as usize >> 6)
     };
-    // Buckets map to dense color ids; representatives are bucket centers.
+    // Pixels map to dense color ids; each id also accumulates the sum of
+    // the colors assigned to it.
     let mut bucket_id = [u16::MAX; 256];
-    let mut palette: Vec<(u8, u8, u8)> = Vec::new();
+    let mut sums: Vec<[u64; 4]> = Vec::new(); // r, g, b, count
     let mut idx = vec![0u16; w * h];
     for (i, p) in rgba.chunks_exact(4).enumerate() {
         let b = bucket(p);
-        if bucket_id[b] == u16::MAX {
-            bucket_id[b] = palette.len() as u16;
-            let r = ((b >> 5) as f32 + 0.5) * 255.0 / 8.0;
-            let g = (((b >> 2) & 7) as f32 + 0.5) * 255.0 / 8.0;
-            let bl = ((b & 3) as f32 + 0.5) * 255.0 / 4.0;
-            palette.push((r as u8, g as u8, bl as u8));
-        }
-        idx[i] = bucket_id[b];
+        let id = if bucket_id[b] == u16::MAX {
+            bucket_id[b] = sums.len() as u16;
+            sums.push([0; 4]);
+            bucket_id[b]
+        } else {
+            bucket_id[b]
+        };
+        let sum = &mut sums[id as usize];
+        sum[0] += u64::from(p[0]);
+        sum[1] += u64::from(p[1]);
+        sum[2] += u64::from(p[2]);
+        sum[3] += 1;
+        idx[i] = id;
     }
+    // A bucket is represented by the mean of its own pixels rather than the
+    // bucket's centre, so the colors that matter come out exactly right:
+    // pure white stays white and pure black stays black.
+    let palette: Vec<(u8, u8, u8)> = sums
+        .into_iter()
+        .map(|[r, g, b, n]| {
+            let mean = |v: u64| ((v + n / 2) / n) as u8;
+            (mean(r), mean(g), mean(b))
+        })
+        .collect();
 
     let mut out = String::new();
     let _ = write!(out, "\x1bPq\"1;1;{w};{h}");
