@@ -71,7 +71,8 @@ impl Content {
                 let (scheme, rest) = u.split_once("://").ok_or_else(|| {
                     Error::Content("url must start with http:// or https://".into())
                 })?;
-                if scheme != "http" && scheme != "https" {
+                // URI schemes are case-insensitive (RFC 3986 section 3.1).
+                if !scheme.eq_ignore_ascii_case("http") && !scheme.eq_ignore_ascii_case("https") {
                     return Err(Error::Content("url scheme must be http or https".into()));
                 }
                 if rest.is_empty() || rest.starts_with('/') {
@@ -144,8 +145,10 @@ impl Content {
                     return Err(Error::Content("vcard name (FN) must not be empty".into()));
                 }
                 // Derive N from FN: with two or more tokens, the last is the
-                // family name and the rest given names; a single token becomes
-                // the given name. Pad to the five N components
+                // family name and the rest, together, the given names; a
+                // single token becomes the given name. Both are components
+                // of a structured value, so each is escaped on its own.
+                // Pad to the five N components
                 // (Family;Given;Middle;Prefix;Suffix).
                 let mut tokens: Vec<&str> = v.name.split_whitespace().collect();
                 let family = if tokens.len() >= 2 {
@@ -155,15 +158,11 @@ impl Content {
                 };
                 let mut n = String::new();
                 if let Some(family) = family {
-                    n.push_str(family);
+                    n.push_str(&escape_vcard_text(family));
                 }
-                for given in &tokens {
-                    n.push(';');
-                    n.push_str(given);
-                }
-                while n.matches(';').count() < 4 {
-                    n.push(';');
-                }
+                n.push(';');
+                n.push_str(&escape_vcard_text(&tokens.join(" ")));
+                n.push_str(";;;");
                 let mut lines = vec![
                     "BEGIN:VCARD".to_string(),
                     "VERSION:3.0".to_string(),
@@ -187,9 +186,11 @@ impl Content {
                 }
                 if let Some(addr) = &v.address {
                     // ADR is a structured value: the address string is the
-                    // pre-joined tail (street;locality;region;postal;country)
-                    // and is passed through unescaped.
-                    lines.push(format!("ADR:;;{addr}"));
+                    // pre-joined tail (street;locality;region;postal;country).
+                    // ';' stays a component separator, everything else
+                    // special is escaped within each component.
+                    let components: Vec<String> = addr.split(';').map(escape_vcard_text).collect();
+                    lines.push(format!("ADR:;;{}", components.join(";")));
                 }
                 if let Some(note) = &v.note {
                     lines.push(format!("NOTE:{}", escape_vcard_text(note)));
@@ -198,13 +199,15 @@ impl Content {
                 Ok(lines.join("\n"))
             }
             Content::Geo { lat, lon } => {
+                // Check finiteness first: NaN fails every range test, which
+                // would otherwise be reported as an out-of-range coordinate.
+                if !lat.is_finite() || !lon.is_finite() {
+                    return Err(Error::Content("coordinates must be finite".into()));
+                }
                 if !(-90.0..=90.0).contains(lat) || !(-180.0..=180.0).contains(lon) {
                     return Err(Error::Content(
                         "lat must be in [-90,90], lon in [-180,180]".into(),
                     ));
-                }
-                if !lat.is_finite() || !lon.is_finite() {
-                    return Err(Error::Content("coordinates must be finite".into()));
                 }
                 Ok(format!("geo:{lat},{lon}"))
             }
@@ -239,6 +242,16 @@ impl Content {
 }
 
 fn validate_email(to: &str) -> Result<(), Error> {
+    // The address is spliced into a `mailto:` URI, so characters that would
+    // change how that URI parses cannot be allowed in it.
+    if to
+        .chars()
+        .any(|c| c.is_whitespace() || c.is_control() || matches!(c, '?' | '&' | '#'))
+    {
+        return Err(Error::Content(
+            "email address must not contain whitespace, '?', '&' or '#'".into(),
+        ));
+    }
     let (local, domain) = to
         .split_once('@')
         .ok_or_else(|| Error::Content("email must contain '@'".into()))?;
@@ -302,18 +315,45 @@ pub(crate) fn escape_vcard_text(s: &str) -> String {
 }
 
 /// Validate a `YYYYMMDDTHHMMSSZ` UTC timestamp.
+///
+/// Beyond its shape, the value must be a real calendar date and clock time
+/// (leap years included). Second 60 is accepted: it is a leap second.
 pub fn validate_utc_timestamp(s: &str) -> Result<(), Error> {
     let b = s.as_bytes();
-    let ok = b.len() == 16
+    let shape_ok = b.len() == 16
         && b[..8].iter().all(|c| c.is_ascii_digit())
         && b[8] == b'T'
         && b[9..15].iter().all(|c| c.is_ascii_digit())
         && b[15] == b'Z';
-    if ok {
-        Ok(())
-    } else {
-        Err(Error::Content(format!(
+    if !shape_ok {
+        return Err(Error::Content(format!(
             "invalid UTC timestamp '{s}', expected YYYYMMDDTHHMMSSZ"
-        )))
+        )));
     }
+    let number = |digits: &[u8]| {
+        digits
+            .iter()
+            .fold(0u32, |n, d| n * 10 + u32::from(d - b'0'))
+    };
+    let (year, month, day) = (number(&b[0..4]), number(&b[4..6]), number(&b[6..8]));
+    let (hour, minute, second) = (number(&b[9..11]), number(&b[11..13]), number(&b[13..15]));
+    let leap = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0);
+    let days_in_month = match month {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        2 if leap => 29,
+        2 => 28,
+        _ => 0,
+    };
+    let real = (1..=12).contains(&month)
+        && (1..=days_in_month).contains(&day)
+        && hour <= 23
+        && minute <= 59
+        && second <= 60;
+    if !real {
+        return Err(Error::Content(format!(
+            "invalid UTC timestamp '{s}': not a real date and time"
+        )));
+    }
+    Ok(())
 }
