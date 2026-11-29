@@ -17,6 +17,11 @@ pub struct LogoConfig {
 }
 
 impl LogoConfig {
+    /// Default `size_ratio`: a quarter of the code.
+    pub const DEFAULT_SIZE_RATIO: f32 = 0.25;
+    /// Default `padding`, in modules.
+    pub const DEFAULT_PADDING: f32 = 1.0;
+
     /// Sniff the image format and probe dimensions.
     pub fn from_bytes(data: Vec<u8>) -> Result<LogoConfig, Error> {
         let format = sniff(&data)?;
@@ -24,8 +29,8 @@ impl LogoConfig {
         Ok(LogoConfig {
             data,
             format,
-            size_ratio: 0.25,
-            padding: 1.0,
+            size_ratio: Self::DEFAULT_SIZE_RATIO,
+            padding: Self::DEFAULT_PADDING,
             pixel_w,
             pixel_h,
         })

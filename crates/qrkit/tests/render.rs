@@ -242,3 +242,61 @@ fn render_eye_scene(decorative: bool, eye: qrkit::style::EyeShape) -> qrkit::sce
             .decorative_eyes(decorative),
     )
 }
+
+#[test]
+fn logo_geometry_survives_non_finite_and_negative_settings() {
+    use qrkit::logo::LogoConfig;
+    let raw = LogoConfig::from_bytes(include_bytes!("fixtures/logo.png").to_vec()).unwrap();
+    let cases: [(f32, f32); 7] = [
+        (f32::NAN, 1.0),
+        (f32::INFINITY, 1.0),
+        (-0.5, 1.0),
+        (0.25, f32::NAN),
+        (0.25, -3.0),
+        (0.25, f32::INFINITY),
+        (2.0, 1.0),
+    ];
+    for (ratio, padding) in cases {
+        let mut logo = raw.clone();
+        logo.size_ratio = ratio;
+        logo.padding = padding;
+        let img =
+            qrkit::builder::QrBuilder::new(qrkit::content::Content::Text("logo guard".into()))
+                .unwrap()
+                .style(StyleConfig::new().logo(Some(logo)))
+                .build()
+                .unwrap();
+        let scene = &img.scene;
+        let placed = scene.logo.as_ref().expect("logo is still placed");
+        let ctx = format!("ratio {ratio}, padding {padding}");
+        let rect = format!(
+            "x {} y {} w {} h {}",
+            placed.x, placed.y, placed.w, placed.h
+        );
+        for v in [placed.x, placed.y, placed.w, placed.h] {
+            assert!(
+                v.is_finite(),
+                "non-finite logo coordinate ({rect}) for {ctx}"
+            );
+        }
+        assert!(placed.w > 0.0 && placed.h > 0.0, "empty logo for {ctx}");
+        assert!(
+            placed.x >= 0.0
+                && placed.y >= 0.0
+                && placed.x + placed.w <= scene.size
+                && placed.y + placed.h <= scene.size,
+            "logo leaves the scene for {ctx}: {rect} in a scene of size {}",
+            scene.size
+        );
+        let svg = String::from_utf8(qrkit::writers::svg::write(scene)).unwrap();
+        assert!(
+            !svg.contains("NaN") && !svg.contains("inf"),
+            "non-finite value reached the SVG for {ctx}"
+        );
+        let pdf = qrkit::writers::pdf::write(scene);
+        assert!(
+            !pdf.windows(3).any(|w| w == b"NaN"),
+            "NaN reached the PDF for {ctx}"
+        );
+    }
+}
