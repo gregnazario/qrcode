@@ -22,10 +22,16 @@ impl LogoConfig {
     /// Default `padding`, in modules.
     pub const DEFAULT_PADDING: f32 = 1.0;
 
-    /// Sniff the image format and probe dimensions.
+    /// Load a PNG or JPEG logo: identify the format and decode the whole
+    /// image.
+    ///
+    /// Decoding everything here, rather than only reading the header, means
+    /// a file whose header is intact but whose data is truncated or corrupt
+    /// is rejected where the caller sees it. Otherwise the code would ship
+    /// with a hole cleared for a logo that no writer could draw.
     pub fn from_bytes(data: Vec<u8>) -> Result<LogoConfig, Error> {
         let format = sniff(&data)?;
-        let (pixel_w, pixel_h) = probe_dimensions(format, &data)?;
+        let (pixel_w, pixel_h, _) = decode_rgba(format, &data)?;
         Ok(LogoConfig {
             data,
             format,
@@ -56,35 +62,6 @@ fn sniff(data: &[u8]) -> Result<ImageFormat, Error> {
         Ok(ImageFormat::Jpeg)
     } else {
         Err(Error::LogoUnsupportedFormat)
-    }
-}
-
-fn probe_dimensions(format: ImageFormat, data: &[u8]) -> Result<(u32, u32), Error> {
-    match format {
-        ImageFormat::Png => {
-            // IHDR width/height are bytes 16..24 of a valid PNG.
-            if data.len() < 24 {
-                return Err(Error::LogoDecode("png truncated before IHDR".into()));
-            }
-            let be = |r: std::ops::Range<usize>| -> u32 {
-                u32::from_be_bytes([
-                    data[r.start],
-                    data[r.start + 1],
-                    data[r.start + 2],
-                    data[r.start + 3],
-                ])
-            };
-            Ok((be(16..20), be(20..24)))
-        }
-        ImageFormat::Jpeg => {
-            let mut dec = zune_jpeg::JpegDecoder::new(data);
-            dec.decode_headers()
-                .map_err(|e| Error::LogoDecode(e.to_string()))?;
-            let (w, h) = dec
-                .dimensions()
-                .ok_or_else(|| Error::LogoDecode("jpeg dimensions unavailable".into()))?;
-            Ok((w as u32, h as u32))
-        }
     }
 }
 
