@@ -47,8 +47,14 @@ pub(crate) fn raster_side(scene_size: f32, px_per_module: u32) -> u32 {
 /// module unit, bounded by [`MAX_SIDE_PX`].
 pub fn rasterize(scene: &VectorScene, px_per_module: u32) -> Pixmap {
     let px = raster_side(scene.size, px_per_module);
-    let scale = px as f32 / scene.size;
     let mut pm = Pixmap::new(px, px).expect("side is bounded by raster_side");
+    // A size that is zero, negative or non-finite leaves nothing that can
+    // be drawn to scale. `render` never produces one, but the scene's
+    // fields are public.
+    if !(scene.size.is_finite() && scene.size > 0.0) {
+        return pm;
+    }
+    let scale = px as f32 / scene.size;
     let ts = Transform::from_scale(scale, scale);
 
     if let Some(bg) = &scene.background {
@@ -264,6 +270,7 @@ mod tests {
     const BLUE: [u8; 4] = [0, 0, 255, 255];
     const BLACK: [u8; 4] = [0, 0, 0, 255];
     const WHITE: [u8; 4] = [255, 255, 255, 255];
+    const BLACK_RGBA: Rgba = Rgba::BLACK;
 
     /// Opaque white (premultiplied) square canvas of `side` pixels.
     fn white(side: u32) -> Vec<u8> {
@@ -388,6 +395,36 @@ mod tests {
         );
         assert_eq!(raster_side(f32::NAN, 24), 24, "non-finite size: 1 module");
         assert!(raster_side(f32::NAN, u32::MAX) <= MAX_SIDE_PX);
+    }
+
+    #[test]
+    fn a_scene_with_an_unusable_size_renders_empty() {
+        // `VectorScene` has public fields, so a hand-built scene can have a
+        // size that is zero, negative or NaN. The rasterizer must not
+        // panic on it: there is nothing that could be drawn to scale.
+        for size in [0.0, -5.0, f32::NAN, f32::INFINITY] {
+            let scene = VectorScene {
+                size,
+                background: Some(Fill::Solid(BLACK_RGBA)),
+                items: vec![crate::scene::SceneItem {
+                    shape: Shape::Rect {
+                        x: 0.0,
+                        y: 0.0,
+                        w: 1.0,
+                        h: 1.0,
+                    },
+                    fill: Fill::Solid(BLACK_RGBA),
+                    fill_rule: FillRule::NonZero,
+                }],
+                logo: None,
+            };
+            let pm = rasterize(&scene, 8);
+            assert_eq!((pm.width(), pm.height()), (8, 8), "size {size}");
+            assert!(
+                pm.data().iter().all(|&b| b == 0),
+                "nothing is painted for size {size}"
+            );
+        }
     }
 
     #[test]
