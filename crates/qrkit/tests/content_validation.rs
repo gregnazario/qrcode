@@ -40,7 +40,7 @@ fn line<'a>(payload: &'a str, key: &str) -> &'a str {
 fn vcard_name_components_are_escaped() {
     // N and FN carry the same name, each escaped for its own kind of value.
     let p = ok(&vcard("Doe, Jane", None));
-    assert_eq!(line(&p, "N:"), "N:Jane;Doe\\,;;;");
+    assert_eq!(line(&p, "N:"), "N:Doe;Jane;;;");
     assert_eq!(line(&p, "FN:"), "FN:Doe\\, Jane");
 
     let p = ok(&vcard("a;b c", None));
@@ -61,11 +61,17 @@ fn vcard_name_components_are_escaped() {
 
 #[test]
 fn vcard_given_names_stay_in_the_given_component() {
-    // Rule: the last token is the family name, everything before it is
-    // given names. They belong together in the Given component rather than
-    // being spread into the Middle and Prefix components.
+    // Rule: without a comma, the last token is the family name and
+    // everything before it is given names. They belong together in the
+    // Given component rather than being spread into the Middle and Prefix
+    // components.
     let p = ok(&vcard("Jean Claude Van Damme", None));
     assert_eq!(line(&p, "N:"), "N:Damme;Jean Claude Van;;;");
+
+    // A comma says which part is which, so a family name of several words
+    // can be given whole.
+    let p = ok(&vcard("Van Damme, Jean Claude", None));
+    assert_eq!(line(&p, "N:"), "N:Van Damme;Jean Claude;;;");
 }
 
 #[test]
@@ -109,6 +115,7 @@ fn timestamps_must_be_real_dates_and_times() {
         "20260431T120000Z", // April has 30 days
         "20261201T240000Z", // hour 24
         "20261201T126000Z", // minute 60
+        "20261201T120060Z", // second 60, but not at the end of the day
         "20261201T120061Z", // second 61
     ] {
         assert!(
@@ -116,8 +123,10 @@ fn timestamps_must_be_real_dates_and_times() {
             "{bad} should be rejected"
         );
     }
-    // Second 60 is the one value past 59 that exists: a leap second.
+    // Second 60 is the one value past 59 that exists: a leap second, at the
+    // end of a day that had one.
     assert!(validate_utc_timestamp("20150630T235960Z").is_ok());
+    assert!(validate_utc_timestamp("20261231T235960Z").is_ok());
     assert!(payload(&calendar("20261200T120000Z", "20261201T120000Z")).is_err());
 }
 
@@ -157,21 +166,53 @@ fn geo_rejects_non_finite_coordinates_with_a_clear_message() {
 }
 
 #[test]
-fn email_rejects_characters_that_would_alter_the_mailto_link() {
+fn email_addresses_are_encoded_into_the_link_rather_than_refused() {
     let email = |to: &str| Content::Email {
         to: to.into(),
         subject: None,
         body: None,
     };
-    assert!(payload(&email("ada@example.com")).is_ok());
-    assert!(payload(&email("ada+tag@example.co.uk")).is_ok());
+    // Legal in an address, and each would change how a `mailto:` link
+    // parses if it were copied in as typed.
+    for (given, link) in [
+        ("user?query@example.com", "mailto:user%3Fquery@example.com"),
+        (
+            "sales&support@example.com",
+            "mailto:sales%26support@example.com",
+        ),
+        ("info#1@example.com", "mailto:info%231@example.com"),
+    ] {
+        assert_eq!(payload(&email(given)).unwrap(), link);
+    }
+    // The ordinary forms stay as readable as they were.
+    for (given, link) in [
+        ("ada@example.com", "mailto:ada@example.com"),
+        ("ada+tag@example.co.uk", "mailto:ada+tag@example.co.uk"),
+        (
+            "ada@example.com, grace@example.org",
+            "mailto:ada@example.com,grace@example.org",
+        ),
+        ("ada@example.com,", "mailto:ada@example.com"),
+    ] {
+        assert_eq!(payload(&email(given)).unwrap(), link, "{given:?}");
+    }
+
+    // Not addresses.
+    for to in ["a@b", "a@", "@b.com", "a@b.com,c", ""] {
+        assert!(payload(&email(to)).is_err(), "{to:?} should be rejected");
+    }
+    // Whitespace and control characters have no place in one: a display
+    // name is not supported, and neither is a second header.
     for to in [
-        "a?subject=x@example.com",
-        "a&b@example.com",
-        "a#frag@example.com",
         "a b@example.com",
+        "Jane Doe <jane@example.com>",
+        "ada@example.com, grace@ example.org",
+        "a@example.com\nBcc: x@y.z",
     ] {
         let err = payload(&email(to)).expect_err(&format!("{to:?} should be rejected"));
-        assert!(err.to_string().contains("must not contain"), "{err}");
+        assert!(
+            err.to_string().contains("must not contain"),
+            "{to:?}: {err}"
+        );
     }
 }

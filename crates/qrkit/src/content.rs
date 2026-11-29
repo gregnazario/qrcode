@@ -81,14 +81,14 @@ impl Content {
                 Ok(u.clone())
             }
             Content::Email { to, subject, body } => {
-                validate_email(to)?;
+                let to = mailto_addresses(to)?;
                 let mut out = format!("mailto:{to}");
                 let mut query: Vec<String> = Vec::new();
                 if let Some(s) = subject {
-                    query.push(format!("subject={}", percent_encode(s)));
+                    query.push(format!("subject={}", percent_encode(s, b"")));
                 }
                 if let Some(b) = body {
-                    query.push(format!("body={}", percent_encode(b)));
+                    query.push(format!("body={}", percent_encode(b, b"")));
                 }
                 if !query.is_empty() {
                     out.push('?');
@@ -144,24 +144,37 @@ impl Content {
                 if v.name.is_empty() {
                     return Err(Error::Content("vcard name (FN) must not be empty".into()));
                 }
-                // Derive N from FN: with two or more tokens, the last is the
-                // family name and the rest, together, the given names; a
-                // single token becomes the given name. Both are components
+                // Derive N from FN. A comma names the parts explicitly,
+                // "Doe, Jane". Without one, with two or more tokens the last
+                // is the family name and the rest, together, the given names;
+                // a single token becomes the given name. Both are components
                 // of a structured value, so each is escaped on its own.
                 // Pad to the five N components
                 // (Family;Given;Middle;Prefix;Suffix).
-                let mut tokens: Vec<&str> = v.name.split_whitespace().collect();
-                let family = if tokens.len() >= 2 {
-                    tokens.pop()
-                } else {
-                    None
+                let (family, given): (Option<&str>, String) = match v.name.split_once(',') {
+                    Some((family, given)) => {
+                        let family = family.trim();
+                        (
+                            (!family.is_empty()).then_some(family),
+                            given.trim().to_string(),
+                        )
+                    }
+                    None => {
+                        let mut tokens: Vec<&str> = v.name.split_whitespace().collect();
+                        let family = if tokens.len() >= 2 {
+                            tokens.pop()
+                        } else {
+                            None
+                        };
+                        (family, tokens.join(" "))
+                    }
                 };
                 let mut n = String::new();
                 if let Some(family) = family {
                     n.push_str(&escape_vcard_text(family));
                 }
                 n.push(';');
-                n.push_str(&escape_vcard_text(&tokens.join(" ")));
+                n.push_str(&escape_vcard_text(&given));
                 n.push_str(";;;");
                 let mut lines = vec![
                     "BEGIN:VCARD".to_string(),
@@ -241,22 +254,47 @@ impl Content {
     }
 }
 
-fn validate_email(to: &str) -> Result<(), Error> {
-    // The address is spliced into a `mailto:` URI, so characters that would
-    // change how that URI parses cannot be allowed in it.
-    if to
-        .chars()
-        .any(|c| c.is_whitespace() || c.is_control() || matches!(c, '?' | '&' | '#'))
-    {
+/// The addresses of a `mailto:` URI, from what the user gave.
+///
+/// Several addresses may be given, separated by commas. Each is checked on
+/// its own and percent-encoded, so that any character an address may
+/// legally hold — `user?query@example.com` among them — cannot change how
+/// the link parses.
+fn mailto_addresses(to: &str) -> Result<String, Error> {
+    let addresses: Vec<String> = to
+        .split(',')
+        .map(str::trim)
+        .filter(|address| !address.is_empty())
+        .map(|address| {
+            validate_address(address)?;
+            Ok(percent_encode(address, b"@+"))
+        })
+        .collect::<Result<_, Error>>()?;
+    if addresses.is_empty() {
+        return Err(Error::Content("email address must not be empty".into()));
+    }
+    Ok(addresses.join(","))
+}
+
+fn validate_address(address: &str) -> Result<(), Error> {
+    if address.chars().any(char::is_whitespace) {
         return Err(Error::Content(
-            "email address must not contain whitespace, '?', '&' or '#'".into(),
+            "email address must not contain whitespace: give the address alone,              without a display name, and separate several addresses with commas"
+                .into(),
         ));
     }
-    let (local, domain) = to
-        .split_once('@')
-        .ok_or_else(|| Error::Content("email must contain '@'".into()))?;
+    if address.chars().any(char::is_control) {
+        return Err(Error::Content(
+            "email address must not contain control characters".into(),
+        ));
+    }
+    let (local, domain) = address.split_once('@').ok_or_else(|| {
+        Error::Content(format!(
+            "invalid email address '{address}': it must contain '@'"
+        ))
+    })?;
     if local.is_empty() || domain.is_empty() || !domain.contains('.') {
-        return Err(Error::Content(format!("invalid email address: {to}")));
+        return Err(Error::Content(format!("invalid email address: {address}")));
     }
     Ok(())
 }
@@ -268,14 +306,16 @@ fn validate_phone(n: &str) -> Result<(), Error> {
     Ok(())
 }
 
-/// Percent-encode for the query part of a `mailto:` URI.
-fn percent_encode(s: &str) -> String {
+/// Percent-encode for a `mailto:` URI. The unreserved characters stay, and
+/// so does whatever is in `keep`.
+fn percent_encode(s: &str, keep: &[u8]) -> String {
     let mut out = String::with_capacity(s.len());
     for b in s.bytes() {
         match b {
             b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
                 out.push(b as char)
             }
+            b if keep.contains(&b) => out.push(b as char),
             _ => out.push_str(&format!("%{b:02X}")),
         }
     }
@@ -317,7 +357,8 @@ pub(crate) fn escape_vcard_text(s: &str) -> String {
 /// Validate a `YYYYMMDDTHHMMSSZ` UTC timestamp.
 ///
 /// Beyond its shape, the value must be a real calendar date and clock time
-/// (leap years included). Second 60 is accepted: it is a leap second.
+/// (leap years included). Second 60 is accepted as the leap second it is:
+/// at the end of the day, 23:59:60, and nowhere else.
 pub fn validate_utc_timestamp(s: &str) -> Result<(), Error> {
     let b = s.as_bytes();
     let shape_ok = b.len() == 16
@@ -345,11 +386,12 @@ pub fn validate_utc_timestamp(s: &str) -> Result<(), Error> {
         2 => 28,
         _ => 0,
     };
+    let leap_second = hour == 23 && minute == 59 && second == 60;
     let real = (1..=12).contains(&month)
         && (1..=days_in_month).contains(&day)
         && hour <= 23
         && minute <= 59
-        && second <= 60;
+        && (second <= 59 || leap_second);
     if !real {
         return Err(Error::Content(format!(
             "invalid UTC timestamp '{s}': not a real date and time"

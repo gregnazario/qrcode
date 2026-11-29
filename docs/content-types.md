@@ -38,7 +38,11 @@ $ qrkit email --to ada@example.com --subject "Hello" --body "First line"
 ```
 
 Payload: `mailto:to?subject=…&body=…` — subject/body percent-encoded,
-omitted when not given. The address must contain `@` with a dotted domain.
+omitted when not given. Each address must contain `@` with a dotted domain,
+and several may be given separated by commas (`--to "a@x.com, b@y.org"`).
+Whatever else an address holds is percent-encoded into the link, so an
+address like `user?query@example.com` works. Whitespace inside an address is
+refused: a display name (`Jane <jane@x.org>`) is not supported.
 
 ## SMS
 
@@ -100,8 +104,9 @@ END:VCARD
 
 Notes:
 
-- `--name` is required; the structured `N` field is derived from it (last
-  token becomes the family name)
+- `--name` is required; the structured `N` field is derived from it. A
+  comma names the parts, as in `--name "van der Berg, Anna"`; without one,
+  the last token is taken as the family name
 - `--phone` and `--email` accept the flag multiple times for several values
 - TEXT properties (`\ ; ,` and newlines) are escaped per RFC 2426; `ADR` is
   emitted as a structured value — supply it pre-joined with `;` separators
