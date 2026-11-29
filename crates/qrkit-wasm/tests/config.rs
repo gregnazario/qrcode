@@ -121,19 +121,47 @@ fn verify_scans_true_for_default_and_false_for_destructive_style() {
 }
 
 #[test]
-fn png_resolution_is_capped_so_a_permalink_cannot_request_a_huge_image() {
-    // The resolution can arrive through a permalink. Version 40 at the
-    // maximum 256 px per module would be a 47,000 px image; it must come
-    // out at the largest whole resolution that fits instead.
-    let cfg =
-        r##"{"content": {"type": "text", "text": "x"}, "style": {"version": 40, "px": 256}}"##;
-    let (bytes, _) = render_to_bytes(cfg, "png").expect("generates");
-    let bytes = bytes.unwrap();
-    let dec = png::Decoder::new(std::io::Cursor::new(&bytes));
-    let width = dec.read_info().unwrap().info().width;
-    assert!(width <= 4096, "capped at 4096, got {width}");
-    assert!(
-        width > 4000,
-        "should use the largest resolution that fits, got {width}"
-    );
+fn png_resolution_is_lowered_to_the_largest_one_that_fits() {
+    // Version 40 with a wide margin is the largest scene there can be, 305
+    // modules; 13 px per module is the most that stays within 4096 px.
+    let cases: [(f32, u32, u32); 8] = [
+        (29.0, 24, 24),       // an ordinary request is left alone
+        (29.0, 256, 141),     // 4089 px
+        (185.0, 256, 22),     // version 40 without a margin: 4070 px
+        (305.0, 256, 13),     // 3965 px
+        (305.0, 13, 13),      // exactly what fits
+        (29.0, 0, 1),         // never below one
+        (29.0, 100_000, 141), // no more than 256, and no more than fits
+        (f32::NAN, 256, 1),   // an unusable size: the least work
+    ];
+    for (size, requested, expected) in cases {
+        assert_eq!(
+            qrkit_wasm::png_px_per_module(size, requested),
+            expected,
+            "{size} modules at {requested} px"
+        );
+        if size.is_finite() {
+            assert!(size * expected as f32 <= 4096.0);
+        }
+    }
+}
+
+#[test]
+fn the_png_writer_takes_its_resolution_from_that_figure() {
+    // Two small renders, to show that the figure above is the one the
+    // writer gets. A resolution below one becomes one, and a huge margin is
+    // cut down to 64 modules on each side: at the lowest resolution a
+    // margin of 100,000 modules used to give an 8192 px image, because the
+    // cap only lowers pixels per module and never below one.
+    let png_width = |cfg: &str| -> u32 {
+        let (bytes, _) = render_to_bytes(cfg, "png").expect("generates");
+        let bytes = bytes.unwrap();
+        let dec = png::Decoder::new(std::io::Cursor::new(&bytes));
+        dec.read_info().unwrap().info().width
+    };
+    let smallest = r##"{"content": {"type": "text", "text": "x"}, "style": {"px": 0}}"##;
+    assert_eq!(png_width(smallest), 21 + 8, "version 1 at 1 px per module");
+    let wide = r##"{"content": {"type": "text", "text": "x"},
+        "style": {"margin": 100000, "px": 4}}"##;
+    assert_eq!(png_width(wide), (21 + 2 * 64) * 4);
 }
