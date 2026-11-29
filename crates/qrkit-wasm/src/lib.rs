@@ -113,13 +113,19 @@ pub fn render_to_bytes(
     Ok((Some(bytes), warnings))
 }
 
+/// Longest side of a PNG the web app will render.
+///
+/// The resolution can arrive through a permalink, so it cannot be trusted
+/// to be reasonable: this keeps a crafted link from locking up the tab.
+const MAX_PNG_SIDE_PX: u32 = 4096;
+
 /// Build the QrImage (plus png resolution, warnings, and the payload) shared
 /// by every entry point.
 fn build(config_json: &str) -> Result<(qrkit::builder::QrImage, u32, Vec<String>, String), String> {
     let cfg: WConfig = serde_json::from_str(config_json).map_err(|e| format!("config: {e}"))?;
     // PNG resolution (pixels per module) is a writer param, not part of
     // StyleConfig — read it before the style is consumed.
-    let px = cfg
+    let requested_px = cfg
         .style
         .as_ref()
         .and_then(|s| s.px)
@@ -132,6 +138,8 @@ fn build(config_json: &str) -> Result<(qrkit::builder::QrImage, u32, Vec<String>
         .map_err(|e| e.to_string())?
         .style(style);
     let img = builder.build().map_err(|e| e.to_string())?;
+    // The largest whole number of pixels per module that stays within the cap.
+    let px = requested_px.min(((MAX_PNG_SIDE_PX as f32 / img.scene.size).floor() as u32).max(1));
     let warnings = img.warnings.clone();
     Ok((img, px, warnings, payload))
 }

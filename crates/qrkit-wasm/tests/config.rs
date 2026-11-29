@@ -119,3 +119,21 @@ fn verify_scans_true_for_default_and_false_for_destructive_style() {
         "hostile style should fail the live decode"
     );
 }
+
+#[test]
+fn png_resolution_is_capped_so_a_permalink_cannot_request_a_huge_image() {
+    // The resolution can arrive through a permalink. Version 40 at the
+    // maximum 256 px per module would be a 47,000 px image; it must come
+    // out at the largest whole resolution that fits instead.
+    let cfg =
+        r##"{"content": {"type": "text", "text": "x"}, "style": {"version": 40, "px": 256}}"##;
+    let (bytes, _) = render_to_bytes(cfg, "png").expect("generates");
+    let bytes = bytes.unwrap();
+    let dec = png::Decoder::new(std::io::Cursor::new(&bytes));
+    let width = dec.read_info().unwrap().info().width;
+    assert!(width <= 4096, "capped at 4096, got {width}");
+    assert!(
+        width > 4000,
+        "should use the largest resolution that fits, got {width}"
+    );
+}
