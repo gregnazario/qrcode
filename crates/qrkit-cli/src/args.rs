@@ -13,7 +13,7 @@ use std::path::PathBuf;
 // disabled to avoid the name collision.
 #[command(
     name = "qrkit",
-    about = "Customizable QR codes as SVG, PDF, and EPS",
+    about = "Customizable QR codes as SVG, PDF, EPS, PNG, and terminal output",
     disable_version_flag = true
 )]
 pub struct Cli {
@@ -28,8 +28,9 @@ pub struct Cli {
 
     /// Force output format: svg|pdf|eps|term|png|kitty|iterm|sixel|auto
     /// (overrides extension). term = ANSI half-blocks; kitty/iterm/sixel are
-    /// terminal image protocols; auto detects the terminal (image protocol
-    /// where available, else term half-blocks).
+    /// terminal image protocols. auto uses the terminal's image protocol when
+    /// writing to a terminal that has one, and half-blocks otherwise (pipes,
+    /// tmux/screen); it cannot be combined with --output.
     #[arg(long, global = true)]
     pub format: Option<String>,
 
@@ -390,13 +391,15 @@ pub fn style_from_args(cli: &Cli) -> Result<StyleConfig, Error> {
         None => None,
     };
     let logo = match &cli.logo {
-        Some(path) => Some(
-            LogoConfig::from_bytes(
-                std::fs::read(path)
-                    .map_err(|e| Error::Content(format!("cannot read logo {path:?}: {e}")))?,
-            )
-            .map_err(|e| Error::Content(format!("logo {path:?}: {e}")))?,
-        ),
+        Some(path) => {
+            let bytes =
+                std::fs::read(path).map_err(|e| Error::LogoDecode(format!("{path:?}: {e}")))?;
+            // Name the file once; a decode error already carries its own reason.
+            Some(LogoConfig::from_bytes(bytes).map_err(|e| match e {
+                Error::LogoDecode(reason) => Error::LogoDecode(format!("{path:?}: {reason}")),
+                other => Error::LogoDecode(format!("{path:?}: {other}")),
+            })?)
+        }
         None => None,
     };
     let mut style = StyleConfig::new()
@@ -424,16 +427,62 @@ pub fn style_from_args(cli: &Cli) -> Result<StyleConfig, Error> {
     Ok(style)
 }
 
+/// Where the generated output goes, which decides what `--format auto` may
+/// pick.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Destination {
+    /// A file named by `--output`.
+    File,
+    /// An interactive terminal.
+    Terminal,
+    /// A pipe or a redirection.
+    Pipe,
+}
+
+/// The destination of an invocation, given whether stdout is a terminal.
+pub fn destination(cli: &Cli, stdout_is_terminal: bool) -> Destination {
+    match (&cli.output, stdout_is_terminal) {
+        (Some(_), _) => Destination::File,
+        (None, true) => Destination::Terminal,
+        (None, false) => Destination::Pipe,
+    }
+}
+
+/// What `--format auto` resolves to.
+///
+/// On a terminal it follows what the terminal can display. A pipe has
+/// nowhere to draw an image, so it gets half-blocks. A file must not
+/// depend on the terminal the command happens to be run from.
+pub fn resolve_auto(
+    destination: Destination,
+    detected: qrkit::writers::term_auto::TermImage,
+) -> Result<&'static str, Error> {
+    match destination {
+        Destination::File => Err(Error::InvalidStyle(
+            "--format auto cannot be combined with --output; choose an explicit format, because the \
+             result would otherwise depend on the terminal the command is run from"
+                .into(),
+        )),
+        Destination::Pipe => Ok("term"),
+        Destination::Terminal => Ok(match detected {
+            qrkit::writers::term_auto::TermImage::Kitty => "kitty",
+            qrkit::writers::term_auto::TermImage::Iterm => "iterm",
+            qrkit::writers::term_auto::TermImage::AnsiBlocks => "term",
+        }),
+    }
+}
+
 /// Output format: explicit --format, else output extension, else svg.
-/// `auto` resolves to a concrete terminal format via env detection.
+/// `auto` is resolved as if writing to a terminal.
 pub fn output_format(cli: &Cli) -> Result<&'static str, Error> {
+    output_format_for(cli, destination(cli, true))
+}
+
+/// [`output_format`] for a known [`Destination`].
+pub fn output_format_for(cli: &Cli, destination: Destination) -> Result<&'static str, Error> {
     if let Some(f) = &cli.format {
         let resolved = match f.as_str() {
-            "auto" => match qrkit::writers::term_auto::detect() {
-                qrkit::writers::term_auto::TermImage::Kitty => "kitty",
-                qrkit::writers::term_auto::TermImage::Iterm => "iterm",
-                qrkit::writers::term_auto::TermImage::AnsiBlocks => "term",
-            },
+            "auto" => resolve_auto(destination, qrkit::writers::term_auto::detect())?,
             other => other,
         };
         return match resolved {
@@ -459,10 +508,29 @@ pub fn output_format(cli: &Cli) -> Result<&'static str, Error> {
             Some("png") => Ok("png"),
             Some("six") | Some("sixel") => Ok("sixel"),
             _ => Err(Error::InvalidStyle(
-                "cannot infer format from extension; use --format svg|pdf|eps|term|png|kitty|iterm|sixel|auto"
+                "cannot infer format from extension; use --format svg|pdf|eps|term|png|kitty|iterm|sixel"
                     .into(),
             )),
         };
     }
     Ok("svg")
+}
+
+/// Whether the environment asks for no colour at all: `NO_COLOR` set to any
+/// non-empty value (<https://no-color.org>). An empty value is ignored.
+pub fn no_color_with(env: &dyn Fn(&str) -> Option<String>) -> bool {
+    env("NO_COLOR").is_some_and(|value| !value.is_empty())
+}
+
+/// Whether `--format term` should print plain half-blocks rather than
+/// coloured ones: the environment asks for no colour and no colour was
+/// requested on the command line. A per-instance argument overrides
+/// `NO_COLOR`.
+pub fn plain_term_with(cli: &Cli, env: &dyn Fn(&str) -> Option<String>) -> bool {
+    let color_requested = cli.fg.is_some()
+        || cli.bg.is_some()
+        || cli.gradient_to.is_some()
+        || cli.eye_color.is_some()
+        || cli.eye_inner_color.is_some();
+    !color_requested && no_color_with(env)
 }
