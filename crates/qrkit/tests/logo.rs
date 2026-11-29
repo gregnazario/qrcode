@@ -70,3 +70,47 @@ fn a_truncated_jpeg_decodes_to_the_part_that_is_intact() {
         .expect_err("a JPEG cut off inside its headers must be rejected");
     assert!(matches!(err, qrkit::Error::LogoDecode(_)), "{err:?}");
 }
+
+#[test]
+fn a_png_with_intact_chunks_but_no_pixel_data_is_rejected() {
+    // Signature + IHDR + IEND: a well-formed chunk table with no image in it.
+    let mut bytes = LOGO[..33].to_vec(); // signature + complete IHDR chunk
+    bytes.extend_from_slice(&[0, 0, 0, 0, b'I', b'E', b'N', b'D', 0xAE, 0x42, 0x60, 0x82]);
+    let err = LogoConfig::from_bytes(bytes).expect_err("a PNG without IDAT must be rejected");
+    assert!(matches!(err, qrkit::Error::LogoDecode(_)), "{err:?}");
+}
+
+#[test]
+fn loading_a_logo_does_not_decode_its_pixels() {
+    // The web app reloads the logo on every keystroke, so this must not
+    // scale with the image's pixel count. Compared against decoding it,
+    // which must be at least an order of magnitude slower.
+    let w = 1200u32;
+    let h = 900u32;
+    let pixels: Vec<u8> = (0..w * h * 4).map(|i| (i * 7 % 251) as u8).collect();
+    let mut png_bytes = Vec::new();
+    {
+        let mut encoder = png::Encoder::new(&mut png_bytes, w, h);
+        encoder.set_color(png::ColorType::Rgba);
+        encoder.set_depth(png::BitDepth::Eight);
+        encoder
+            .write_header()
+            .unwrap()
+            .write_image_data(&pixels)
+            .unwrap();
+    }
+    let start = std::time::Instant::now();
+    let loads = 0..20u32;
+    let loaded = loads
+        .map(|_| LogoConfig::from_bytes(png_bytes.clone()).unwrap().pixel_w)
+        .sum::<u32>();
+    let load_time = start.elapsed();
+    let decode_start = std::time::Instant::now();
+    decode_rgba(ImageFormat::Png, &png_bytes).unwrap();
+    let decode_time = decode_start.elapsed();
+    assert_eq!(loaded, 20 * w);
+    assert!(
+        load_time < decode_time,
+        "loading 20 logos ({load_time:?}) took longer than decoding one ({decode_time:?})"
+    );
+}

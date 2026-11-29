@@ -22,16 +22,19 @@ impl LogoConfig {
     /// Default `padding`, in modules.
     pub const DEFAULT_PADDING: f32 = 1.0;
 
-    /// Load a PNG or JPEG logo: identify the format and decode the whole
-    /// image.
+    /// Load a PNG or JPEG logo: identify the format and read its dimensions.
     ///
-    /// Decoding everything here, rather than only reading the header, means
-    /// a file whose header is intact but whose data is truncated or corrupt
-    /// is rejected where the caller sees it. Otherwise the code would ship
-    /// with a hole cleared for a logo that no writer could draw.
+    /// This stays cheap (it never decodes pixels) because the web app
+    /// reloads the logo on every keystroke. A PNG whose data is evidently
+    /// truncated is rejected here, where the caller sees the error, since
+    /// the writers cannot report it and would otherwise ship a code with a
+    /// hole cleared for a logo that never appears.
     pub fn from_bytes(data: Vec<u8>) -> Result<LogoConfig, Error> {
         let format = sniff(&data)?;
-        let (pixel_w, pixel_h, _) = decode_rgba(format, &data)?;
+        let (pixel_w, pixel_h) = match format {
+            ImageFormat::Png => png_dimensions(&data)?,
+            ImageFormat::Jpeg => jpeg_dimensions(&data)?,
+        };
         Ok(LogoConfig {
             data,
             format,
@@ -63,6 +66,54 @@ fn sniff(data: &[u8]) -> Result<ImageFormat, Error> {
     } else {
         Err(Error::LogoUnsupportedFormat)
     }
+}
+
+/// Dimensions of a PNG, after checking that its chunk structure is intact.
+///
+/// Walks the chunk table only, so it costs nothing regardless of image
+/// size. A file that ends before its last chunk does, or that never
+/// reaches its end marker, is truncated. Corruption *inside* the data of a
+/// chunk is not visible here; that is still only caught when the pixels
+/// are decoded.
+fn png_dimensions(data: &[u8]) -> Result<(u32, u32), Error> {
+    let be = |at: usize| -> u32 {
+        u32::from_be_bytes([data[at], data[at + 1], data[at + 2], data[at + 3]])
+    };
+    let truncated = |why: &str| Error::LogoDecode(format!("png is truncated: {why}"));
+    // The signature is followed by an IHDR chunk whose 13 data bytes carry
+    // the width and height.
+    if data.len() < 33 || &data[12..16] != b"IHDR" {
+        return Err(truncated("its header is incomplete"));
+    }
+    let mut at = 8;
+    let mut has_pixel_data = false;
+    while at + 12 <= data.len() {
+        let (len, kind) = (be(at) as usize, &data[at + 4..at + 8]);
+        let end = at + 12 + len;
+        if end > data.len() {
+            return Err(truncated("its data ends inside a chunk"));
+        }
+        if kind == &b"IEND"[..] {
+            if !has_pixel_data {
+                return Err(Error::LogoDecode("png has no pixel data".into()));
+            }
+            return Ok((be(16), be(20)));
+        }
+        has_pixel_data |= kind == &b"IDAT"[..];
+        at = end;
+    }
+    Err(truncated("it has no end marker"))
+}
+
+/// Dimensions of a JPEG, from its frame header.
+fn jpeg_dimensions(data: &[u8]) -> Result<(u32, u32), Error> {
+    let mut dec = zune_jpeg::JpegDecoder::new(data);
+    dec.decode_headers()
+        .map_err(|e| Error::LogoDecode(e.to_string()))?;
+    let (w, h) = dec
+        .dimensions()
+        .ok_or_else(|| Error::LogoDecode("jpeg dimensions unavailable".into()))?;
+    Ok((w as u32, h as u32))
 }
 
 /// How a JPEG stores its samples, as far as a writer that passes the bytes
