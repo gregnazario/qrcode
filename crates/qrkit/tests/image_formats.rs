@@ -349,3 +349,29 @@ fn term_auto_falls_back_to_half_blocks_inside_multiplexers() {
         );
     }
 }
+
+#[test]
+fn an_image_protocol_is_wrapped_for_tmux_passthrough() {
+    use qrkit::writers::term_auto::wrap_for_multiplexer_with;
+    let in_tmux = |bytes: Vec<u8>| wrap_for_multiplexer_with(bytes, &|k| k == "TMUX");
+    // Kitty's protocol: an APC, which both opens and closes with an escape.
+    let kitty = b"\x1b_Ga=T,f=100,q=2;AAAA\x1b\\\n".to_vec();
+    assert_eq!(
+        in_tmux(kitty.clone()),
+        b"\x1bPtmux;\x1b\x1b_Ga=T,f=100,q=2;AAAA\x1b\x1b\\\x1b\\\n".to_vec(),
+        "inside a `tmux;` device-control string, every escape doubled"
+    );
+    // iTerm2's: an OSC closed with a bell.
+    let iterm = b"\x1b]1337;File=inline=1:QUJD\n\x07".to_vec();
+    assert_eq!(
+        in_tmux(iterm.clone()),
+        b"\x1bPtmux;\x1b\x1b]1337;File=inline=1:QUJD\n\x07\x1b\\".to_vec()
+    );
+    // Anywhere else: byte for byte as written. GNU Screen has no
+    // passthrough to wrap for.
+    assert_eq!(wrap_for_multiplexer_with(kitty.clone(), &|_| false), kitty);
+    assert_eq!(
+        wrap_for_multiplexer_with(iterm.clone(), &|k| k == "STY"),
+        iterm
+    );
+}

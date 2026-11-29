@@ -2,6 +2,10 @@
 //!
 //! EPS has no alpha: every color is pre-blended against the effective
 //! background (scene background if solid, else white) before writing.
+//!
+//! That blend is flat. Over a gradient background a translucent fill is
+//! blended with white rather than with the gradient beneath it, so it
+//! comes out lighter than the same scene in SVG, PDF or PNG.
 
 use super::common::{blend_over, collect_gradients, linear_endpoints};
 use crate::logo::decode_rgba;

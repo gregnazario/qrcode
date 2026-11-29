@@ -13,7 +13,7 @@ the extension) or stdout (SVG) / the terminal (terminal formats).
 | Flag | Values / default | Description |
 |---|---|---|
 | `-o`, `--output <PATH>` | — | Output file; format from extension: `svg` `pdf` `eps` `png` `term`/`ansi`/`txt` `six`/`sixel`. Omit for stdout |
-| `--format <FMT>` | `svg` `pdf` `eps` `term` `png` `kitty` `iterm` `sixel` `auto` | Force the format (overrides the extension); see [formats](formats.md) |
+| `--format <FMT>` | `svg` `pdf` `eps` `term` `png` `kitty` `iterm` `sixel` `auto` | Force the format (overrides the extension). `auto` picks a terminal image protocol or half-blocks, and cannot be combined with `--output`; see [formats](formats.md) |
 | `--px <N>` | 1..=256, default 24 | Pixels per module for raster formats (`png` `kitty` `iterm` `sixel`) |
 | `--ecc <LEVEL>` | `low` `medium` `quartile` `high`, default `quartile` | Error correction (a logo forces `high`) |
 | `--version <V>` | 1..=40, default auto | Fixed QR symbol version |

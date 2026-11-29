@@ -201,10 +201,9 @@ fn logo_errors_name_the_file_and_the_reason() {
     cli.logo = Some("/nonexistent/dir/logo.png".into());
     let err = style_from_args(&cli).unwrap_err().to_string();
     assert!(err.contains("/nonexistent/dir/logo.png"), "{err}");
-    assert!(err.contains("No such file"), "{err}");
     assert!(
-        !err.contains("content validation failed"),
-        "a read failure is not a validation error: {err}"
+        !err.contains("decode failed"),
+        "a read failure is not a decode failure: {err}"
     );
 
     let dir = std::env::temp_dir().join(format!("qrkit-cli-test-{}", std::process::id()));

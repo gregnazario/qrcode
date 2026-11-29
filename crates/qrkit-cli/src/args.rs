@@ -27,7 +27,8 @@ pub struct Cli {
     pub output: Option<PathBuf>,
 
     /// Force output format: svg|pdf|eps|term|png|kitty|iterm|sixel|auto
-    /// (overrides extension). term = ANSI half-blocks; kitty/iterm/sixel are
+    /// (overrides extension). term = ANSI half-blocks (plain black on white
+    /// under NO_COLOR, unless a colour option is given); kitty/iterm/sixel are
     /// terminal image protocols. auto uses the terminal's image protocol when
     /// writing to a terminal that has one, and half-blocks otherwise (pipes,
     /// tmux/screen); it cannot be combined with --output.
@@ -35,6 +36,7 @@ pub struct Cli {
     pub format: Option<String>,
 
     /// Pixels per module for raster formats (png/kitty/iterm/sixel; default 24).
+    /// Lowered, with a warning, when the image would exceed 8192 px a side.
     #[arg(long, global = true, default_value_t = 24,
           value_parser = clap::value_parser!(u32).range(1..=256))]
     pub px: u32,
@@ -392,8 +394,9 @@ pub fn style_from_args(cli: &Cli) -> Result<StyleConfig, Error> {
     };
     let logo = match &cli.logo {
         Some(path) => {
-            let bytes =
-                std::fs::read(path).map_err(|e| Error::LogoDecode(format!("{path:?}: {e}")))?;
+            // A file that cannot be read has nothing to do with decoding.
+            let bytes = std::fs::read(path)
+                .map_err(|e| Error::InvalidStyle(format!("--logo {path:?}: {e}")))?;
             // Name the file once; a decode error already carries its own reason.
             Some(LogoConfig::from_bytes(bytes).map_err(|e| match e {
                 Error::LogoDecode(reason) => Error::LogoDecode(format!("{path:?}: {reason}")),
@@ -473,12 +476,7 @@ pub fn resolve_auto(
 }
 
 /// Output format: explicit --format, else output extension, else svg.
-/// `auto` is resolved as if writing to a terminal.
-pub fn output_format(cli: &Cli) -> Result<&'static str, Error> {
-    output_format_for(cli, destination(cli, true))
-}
-
-/// [`output_format`] for a known [`Destination`].
+/// `auto` is resolved for the given [`Destination`].
 pub fn output_format_for(cli: &Cli, destination: Destination) -> Result<&'static str, Error> {
     if let Some(f) = &cli.format {
         let resolved = match f.as_str() {

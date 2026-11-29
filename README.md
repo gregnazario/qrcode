@@ -56,7 +56,8 @@ Vector: `svg`, `pdf` (1.7, shading patterns, image XObjects), `eps`
 (Level 3, `shfill`; colors pre-blended — EPS has no alpha).
 Raster: `png` (straight alpha, `--px` per module).
 Terminal: `kitty` / `iterm` / `sixel` image protocols and `term` ANSI
-half-blocks; `auto` detects your terminal and falls back to half-blocks.
+half-blocks; `auto` detects your terminal and falls back to half-blocks
+(in tmux and screen, and in pipes, where images cannot be shown).
 All formats share one geometry source — the SVG, PDF, and EPS of the same
 code are identical by construction. Details: [formats](docs/formats.md).
 

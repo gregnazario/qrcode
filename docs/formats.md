@@ -29,8 +29,12 @@ as DCTDecode streams. Ideal for print-shop handoffs.
 
 PostScript Language 3 EPS. Gradients use `shfill` with prologue-defined
 shading dictionaries; logos embed as ASCIIHex images. **EPS has no alpha**:
-translucent colors are pre-blended against the background (white for
-transparent backgrounds) — the one visual divergence from SVG/PDF.
+a translucent color is pre-blended, before writing, against the background
+— white when the background is transparent. Over a gradient background the
+blend cannot follow the gradient, so a translucent fill there comes out as
+it would on white: the one visual divergence from SVG/PDF, and one that
+only the library can produce (neither the CLI nor the web app sets a
+gradient background).
 
 ## Raster format
 
@@ -39,7 +43,8 @@ transparent backgrounds) — the one visual divergence from SVG/PDF.
 Truecolor PNG with straight alpha, rendered at `--px` pixels per module
 (default 24). `--bg transparent` produces a transparent PNG. Useful as a
 fallback anywhere vector isn't accepted, and as the payload for the
-terminal protocols below.
+terminal protocols below. An image is never larger than 8192 px a side:
+`--px` is lowered to the most that fits, with a warning.
 
 ## Terminal formats
 
@@ -57,8 +62,21 @@ $ qrkit url "https://example.com" --format sixel --px 16
 ```
 
 - `auto` reads the environment (`KITTY_WINDOW_ID`, `WEZTERM_EXECUTABLE`,
-  `TERM`, `TERM_PROGRAM`, `LC_TERMINAL`) and falls back to `term`
-  half-blocks, which work everywhere
+  `TERM`, `TERM_PROGRAM`, `LC_TERMINAL`) and uses the terminal's image
+  protocol when it has one. Otherwise it falls back to `term` half-blocks,
+  which work everywhere: inside tmux or GNU screen (it reads `TMUX` and
+  `STY` for that), where an image protocol only shows if the multiplexer
+  passes it through, and when the output is not a terminal at all (a pipe
+  or a redirect). It cannot be combined with `--output`
+- An image protocol named explicitly (`--format kitty`, `iterm` or
+  `sixel`) is, inside tmux, written in its passthrough form. It shows when
+  tmux's `allow-passthrough` is on (tmux 3.3 or later) and is dropped when
+  it is off, which a program cannot tell. GNU Screen has no passthrough,
+  so nothing can be done for it
+- `term` honours [`NO_COLOR`](https://no-color.org/): with it set the
+  half-blocks are black on white, unless a colour was asked for on the
+  command line (`--fg`, `--bg`, `--gradient-to`, `--eye-color`,
+  `--eye-inner-color`)
 - Image protocols embed a PNG payload (`--px` resolution); colors, eye
   colors, gradients, and logos all carry over — module *shapes* render as
   drawn (they're rasterized, not reduced to a character grid)
