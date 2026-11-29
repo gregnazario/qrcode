@@ -244,10 +244,10 @@ fn render_eye_scene(decorative: bool, eye: qrkit::style::EyeShape) -> qrkit::sce
 }
 
 #[test]
-fn logo_geometry_survives_non_finite_and_negative_settings() {
+fn a_logo_stays_inside_the_scene_whatever_its_settings() {
     use qrkit::logo::LogoConfig;
     let raw = LogoConfig::from_bytes(include_bytes!("fixtures/logo.png").to_vec()).unwrap();
-    let cases: [(f32, f32); 7] = [
+    for (ratio, padding) in [
         (f32::NAN, 1.0),
         (f32::INFINITY, 1.0),
         (-0.5, 1.0),
@@ -255,8 +255,7 @@ fn logo_geometry_survives_non_finite_and_negative_settings() {
         (0.25, -3.0),
         (0.25, f32::INFINITY),
         (2.0, 1.0),
-    ];
-    for (ratio, padding) in cases {
+    ] {
         let mut logo = raw.clone();
         logo.size_ratio = ratio;
         logo.padding = padding;
@@ -288,15 +287,60 @@ fn logo_geometry_survives_non_finite_and_negative_settings() {
             "logo leaves the scene for {ctx}: {rect} in a scene of size {}",
             scene.size
         );
-        let svg = String::from_utf8(qrkit::writers::svg::write(scene)).unwrap();
-        assert!(
-            !svg.contains("NaN") && !svg.contains("inf"),
-            "non-finite value reached the SVG for {ctx}"
-        );
-        let pdf = qrkit::writers::pdf::write(scene);
-        assert!(
-            !pdf.windows(3).any(|w| w == b"NaN"),
-            "NaN reached the PDF for {ctx}"
+    }
+}
+
+#[test]
+fn bad_logo_settings_render_exactly_like_the_defaults() {
+    // A non-finite or negative setting would poison every coordinate
+    // derived from it. Each falls back to its own default: the padding to
+    // the default padding, so a logo never ends up without its margin.
+    use qrkit::logo::LogoConfig;
+    let raw = LogoConfig::from_bytes(include_bytes!("fixtures/logo.png").to_vec()).unwrap();
+    let scene = |ratio: f32, padding: f32| {
+        let mut logo = raw.clone();
+        logo.size_ratio = ratio;
+        logo.padding = padding;
+        qrkit::builder::QrBuilder::new(qrkit::content::Content::Text("logo guard".into()))
+            .unwrap()
+            .style(StyleConfig::new().logo(Some(logo)))
+            .build()
+            .unwrap()
+            .scene
+    };
+    let reference = scene(LogoConfig::DEFAULT_SIZE_RATIO, LogoConfig::DEFAULT_PADDING);
+    for (ratio, padding) in [
+        (f32::NAN, 1.0),
+        (f32::INFINITY, 1.0),
+        (-0.5, 1.0),
+        (0.25, f32::NAN),
+        (0.25, -3.0),
+        (0.25, f32::INFINITY),
+    ] {
+        assert_eq!(
+            scene(ratio, padding),
+            reference,
+            "ratio {ratio}, padding {padding}"
         );
     }
+    // Larger than the code: cut down to the code, which is as large as a
+    // logo can be.
+    assert_eq!(scene(2.0, 1.0), scene(1.0, 1.0));
+}
+
+#[test]
+fn a_logo_ratio_of_zero_draws_no_logo() {
+    // Zero has always meant that no logo is drawn. The space is still kept
+    // clear for one, as it is for any logo.
+    use qrkit::logo::LogoConfig;
+    let mut logo = LogoConfig::from_bytes(include_bytes!("fixtures/logo.png").to_vec()).unwrap();
+    logo.size_ratio = 0.0;
+    let img = qrkit::builder::QrBuilder::new(qrkit::content::Content::Text("logo guard".into()))
+        .unwrap()
+        .style(StyleConfig::new().logo(Some(logo)))
+        .build()
+        .unwrap();
+    let placed = img.scene.logo.as_ref().expect("the logo is still placed");
+    assert_eq!((placed.w, placed.h), (0.0, 0.0));
+    assert!(placed.x.is_finite() && placed.y.is_finite());
 }

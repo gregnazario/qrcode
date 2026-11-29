@@ -22,24 +22,21 @@ pub const MAX_SIDE_PX: u32 = 8192;
 /// Pixmap side for a scene: never zero, never above [`MAX_SIDE_PX`].
 ///
 /// When the requested resolution does not fit, the largest whole number of
-/// pixels per module that does is used, so modules stay square.
+/// pixels per module that does is used, so modules stay square. A scene of
+/// a size that cannot be drawn at all counts as one module, so its caller
+/// gets an empty pixmap of the resolution it asked for.
 pub(crate) fn raster_side(scene_size: f32, px_per_module: u32) -> u32 {
-    let modules = if scene_size.is_finite() && scene_size >= 1.0 {
+    let modules = if (1.0..=MAX_SIDE_PX as f32).contains(&scene_size) {
         scene_size
     } else {
         1.0
     };
-    let per_module = px_per_module.clamp(1, MAX_SIDE_PX) as f32;
-    let wanted = modules * per_module;
-    if wanted.is_finite() && wanted <= MAX_SIDE_PX as f32 {
+    let wanted = modules * px_per_module.clamp(1, MAX_SIDE_PX) as f32;
+    if wanted <= MAX_SIDE_PX as f32 {
         wanted.ceil() as u32
     } else {
-        let per_module = (MAX_SIDE_PX as f32 / modules).floor();
-        if per_module >= 1.0 {
-            (per_module * modules).ceil() as u32
-        } else {
-            MAX_SIDE_PX
-        }
+        // At least 1: `modules` is no larger than the cap.
+        ((MAX_SIDE_PX as f32 / modules).floor() * modules).ceil() as u32
     }
 }
 
@@ -49,9 +46,10 @@ pub fn rasterize(scene: &VectorScene, px_per_module: u32) -> Pixmap {
     let px = raster_side(scene.size, px_per_module);
     let mut pm = Pixmap::new(px, px).expect("side is bounded by raster_side");
     // A size that is zero, negative or non-finite leaves nothing that can
-    // be drawn to scale. `render` never produces one, but the scene's
-    // fields are public.
-    if !(scene.size.is_finite() && scene.size > 0.0) {
+    // be drawn to scale, and one wider than the cap could only be drawn
+    // below a pixel per module. `render` never produces either, but the
+    // scene's fields are public.
+    if !(scene.size.is_finite() && scene.size > 0.0 && scene.size <= MAX_SIDE_PX as f32) {
         return pm;
     }
     let scale = px as f32 / scene.size;
@@ -100,8 +98,9 @@ pub fn rasterize(scene: &VectorScene, px_per_module: u32) -> Pixmap {
 /// colour, so small logos keep crisp edges; where the logo is shrunk, each
 /// canvas pixel becomes the area-weighted average of the source pixels
 /// beneath it, so thin strokes are not sampled away. Pixels the logo only
-/// partly covers are blended in proportion. Work is proportional to the
-/// number of source pixels, whatever the canvas size.
+/// partly covers are blended in proportion. The loop runs once per canvas
+/// pixel the logo covers, and does averaging work only when that pixel
+/// spans more than one source pixel.
 fn blend_logo(
     dst: &mut [u8],
     side: u32,
@@ -389,9 +388,14 @@ mod tests {
             "too large: 44 px per module fits"
         );
         assert_eq!(
-            raster_side(1.0e12, 24),
-            MAX_SIDE_PX,
-            "absurd margin: capped"
+            raster_side(f32::MAX, 24),
+            24,
+            "a size that cannot be drawn: 1 module"
+        );
+        assert_eq!(
+            raster_side(MAX_SIDE_PX as f32 + 1.0, 24),
+            24,
+            "wider than the cap: 1 module"
         );
         assert_eq!(raster_side(f32::NAN, 24), 24, "non-finite size: 1 module");
         assert!(raster_side(f32::NAN, u32::MAX) <= MAX_SIDE_PX);
@@ -400,9 +404,17 @@ mod tests {
     #[test]
     fn a_scene_with_an_unusable_size_renders_empty() {
         // `VectorScene` has public fields, so a hand-built scene can have a
-        // size that is zero, negative or NaN. The rasterizer must not
-        // panic on it: there is nothing that could be drawn to scale.
-        for size in [0.0, -5.0, f32::NAN, f32::INFINITY] {
+        // size that is zero, negative or NaN — or simply enormous. The
+        // rasterizer must not panic on any of them: there is nothing that
+        // could be drawn to scale.
+        for size in [
+            0.0,
+            -5.0,
+            f32::NAN,
+            f32::INFINITY,
+            f32::MAX,
+            MAX_SIDE_PX as f32 + 1.0,
+        ] {
             let scene = VectorScene {
                 size,
                 background: Some(Fill::Solid(BLACK_RGBA)),

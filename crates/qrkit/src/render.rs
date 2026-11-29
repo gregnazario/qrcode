@@ -94,17 +94,19 @@ pub fn render(matrix: &Matrix, style: &StyleConfig) -> VectorScene {
 
     // Logo geometry. `StyleConfig::validate` warns about a ratio outside
     // 0.1..=0.33, but a non-finite or negative value would poison every
-    // coordinate derived from it, so it is replaced with a sane one here.
+    // coordinate derived from it, so both settings fall back to their
+    // defaults in that case. Zero keeps its meaning: a ratio of zero draws
+    // no logo, as it always has.
     let logo = style.logo.as_ref().map(|l| {
-        let ratio = if l.size_ratio.is_finite() && l.size_ratio > 0.0 {
+        let ratio = if l.size_ratio.is_finite() && l.size_ratio >= 0.0 {
             l.size_ratio.min(1.0)
         } else {
             LogoConfig::DEFAULT_SIZE_RATIO
         };
-        let padding = if l.padding.is_finite() && l.padding > 0.0 {
+        let padding = if l.padding.is_finite() && l.padding >= 0.0 {
             l.padding.min(n as f32)
         } else {
-            0.0
+            LogoConfig::DEFAULT_PADDING
         };
         (l, ratio, padding)
     });
