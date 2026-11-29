@@ -316,3 +316,36 @@ fn sixel_keeps_pure_black_and_white() {
         "white must be white: {out}"
     );
 }
+
+#[test]
+fn term_auto_falls_back_to_half_blocks_inside_multiplexers() {
+    use qrkit::writers::term_auto::detect_with;
+    // A multiplexer inherits the outer terminal's variables but interprets
+    // the byte stream itself: without passthrough it swallows image data,
+    // so `auto` printed nothing at all. Half-blocks always get through.
+    let cases: [(&str, &str); 4] = [
+        ("TMUX", "KITTY_WINDOW_ID"),
+        ("TMUX", "TERM_PROGRAM"),
+        ("STY", "WEZTERM_EXECUTABLE"),
+        ("STY", "LC_TERMINAL"),
+    ];
+    for (multiplexer, hint) in cases {
+        let value = if hint == "TERM_PROGRAM" {
+            "iTerm.app"
+        } else if hint == "LC_TERMINAL" {
+            "iTerm2"
+        } else {
+            "1"
+        };
+        let detected = detect_with(&|k| match k {
+            k if k == multiplexer => Some("1".into()),
+            k if k == hint => Some(value.into()),
+            _ => None,
+        });
+        assert_eq!(
+            detected,
+            TermImage::AnsiBlocks,
+            "{multiplexer} set with {hint}"
+        );
+    }
+}

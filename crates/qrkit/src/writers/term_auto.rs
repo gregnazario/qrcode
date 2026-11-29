@@ -22,6 +22,14 @@ pub fn detect() -> TermImage {
 
 /// Testable core: `env` abstracts the environment lookup.
 pub fn detect_with(env: &dyn Fn(&str) -> Option<String>) -> TermImage {
+    // Screen multiplexers inherit the outer terminal's variables but read
+    // the byte stream themselves. Without explicit passthrough they swallow
+    // image data, so detecting the outer terminal printed nothing at all.
+    // Half-blocks always get through; `--format kitty`/`iterm` remain for
+    // anyone who has passthrough enabled.
+    if env("TMUX").is_some() || env("STY").is_some() {
+        return TermImage::AnsiBlocks;
+    }
     // Kitty sets KITTY_WINDOW_ID; Ghostty advertises in TERM; WezTerm sets
     // WEZTERM_EXECUTABLE (and speaks the kitty protocol).
     if env("KITTY_WINDOW_ID").is_some() || env("WEZTERM_EXECUTABLE").is_some() {
