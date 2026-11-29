@@ -25,10 +25,11 @@ impl LogoConfig {
     /// Load a PNG or JPEG logo: identify the format and read its dimensions.
     ///
     /// This stays cheap (it never decodes pixels) because the web app
-    /// reloads the logo on every keystroke. A PNG whose data is evidently
-    /// truncated is rejected here, where the caller sees the error, since
-    /// the writers cannot report it and would otherwise ship a code with a
-    /// hole cleared for a logo that never appears.
+    /// reloads the logo on every keystroke. A PNG whose pixel data is
+    /// evidently missing — cut off, or never present — is rejected here,
+    /// where the caller sees the error, since the writers cannot report it
+    /// and would otherwise ship a code with a hole cleared for a logo that
+    /// never appears.
     pub fn from_bytes(data: Vec<u8>) -> Result<LogoConfig, Error> {
         let format = sniff(&data)?;
         let (pixel_w, pixel_h) = match format {
@@ -68,13 +69,15 @@ fn sniff(data: &[u8]) -> Result<ImageFormat, Error> {
     }
 }
 
-/// Dimensions of a PNG, after checking that its chunk structure is intact.
+/// Dimensions of a PNG, after checking that its pixel data is all there.
 ///
 /// Walks the chunk table only, so it costs nothing regardless of image
-/// size. A file that ends before its last chunk does, or that never
-/// reaches its end marker, is truncated. Corruption *inside* the data of a
-/// chunk is not visible here; that is still only caught when the pixels
-/// are decoded.
+/// size. Damage up to and including the pixel data is rejected: a file that
+/// stops inside a chunk, or that has no image data at all. Damage after it
+/// is not, because the image is complete by then and decoders read no
+/// further: a file missing its end marker, or carrying a cut-off trailing
+/// chunk, still decodes. Corruption *inside* a chunk's data is not visible
+/// here; that is still only caught when the pixels are decoded.
 fn png_dimensions(data: &[u8]) -> Result<(u32, u32), Error> {
     let be = |at: usize| -> u32 {
         u32::from_be_bytes([data[at], data[at + 1], data[at + 2], data[at + 3]])
@@ -82,27 +85,60 @@ fn png_dimensions(data: &[u8]) -> Result<(u32, u32), Error> {
     let truncated = |why: &str| Error::LogoDecode(format!("png is truncated: {why}"));
     // The signature is followed by an IHDR chunk whose 13 data bytes carry
     // the width and height.
-    if data.len() < 33 || &data[12..16] != b"IHDR" {
+    if data.len() < 33 {
         return Err(truncated("its header is incomplete"));
     }
+    if &data[12..16] != b"IHDR" {
+        return Err(Error::LogoDecode(
+            "png does not start with an IHDR chunk".into(),
+        ));
+    }
+    let (width, height) = (be(16), be(20));
     let mut at = 8;
-    let mut has_pixel_data = false;
-    while at + 12 <= data.len() {
-        let (len, kind) = (be(at) as usize, &data[at + 4..at + 8]);
-        let end = at + 12 + len;
-        if end > data.len() {
-            return Err(truncated("its data ends inside a chunk"));
+    // Bytes of image data in the chunks passed so far, and whether the IDAT
+    // run has been seen to end (a chunk of another kind follows it).
+    let mut image_data = 0u64;
+    let mut past_image_data = false;
+    // The outcome once the file turns out to be damaged: harmless after the
+    // pixel data, a missing logo before it.
+    let damaged = |past_image_data: bool, why: &str| {
+        if past_image_data {
+            Ok((width, height))
+        } else {
+            Err(truncated(why))
         }
-        if kind == &b"IEND"[..] {
-            if !has_pixel_data {
+    };
+    loop {
+        let rest = &data[at..];
+        let Some(header) = rest.get(..8) else {
+            // Fewer than eight bytes are left: not a chunk's length and
+            // kind together. They could begin another IDAT chunk, so the
+            // image data cannot be known to be complete.
+            return damaged(past_image_data, "it has no end marker");
+        };
+        let len = u32::from_be_bytes([header[0], header[1], header[2], header[3]]);
+        let kind = &header[4..8];
+        if kind == b"IEND" {
+            if image_data == 0 {
                 return Err(Error::LogoDecode("png has no pixel data".into()));
             }
-            return Ok((be(16), be(20)));
+            return Ok((width, height));
         }
-        has_pixel_data |= kind == &b"IDAT"[..];
-        at = end;
+        if kind != b"IDAT" && image_data > 0 {
+            past_image_data = true;
+        }
+        // The end is summed without a limit: in `usize`, a corrupt length
+        // near u32::MAX would wrap on a 32-bit target (WebAssembly is one)
+        // and send the walk back over the same chunk for ever.
+        let end = at as u64 + 12 + len as u64;
+        if end > data.len() as u64 {
+            return damaged(past_image_data, "its data ends inside a chunk");
+        }
+        if kind == b"IDAT" {
+            image_data += len as u64;
+        }
+        at = end as usize;
     }
-    Err(truncated("it has no end marker"))
 }
 
 /// Dimensions of a JPEG, from its frame header.
