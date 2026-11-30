@@ -17,15 +17,30 @@ pub struct LogoConfig {
 }
 
 impl LogoConfig {
-    /// Sniff the image format and probe dimensions.
+    /// Default `size_ratio`: a quarter of the code.
+    pub const DEFAULT_SIZE_RATIO: f32 = 0.25;
+    /// Default `padding`, in modules.
+    pub const DEFAULT_PADDING: f32 = 1.0;
+
+    /// Load a PNG or JPEG logo: identify the format and read its dimensions.
+    ///
+    /// This stays cheap (it never decodes pixels) because the web app
+    /// reloads the logo on every keystroke. A PNG whose pixel data is
+    /// evidently missing — cut off, or never present — is rejected here,
+    /// where the caller sees the error, since the writers cannot report it
+    /// and would otherwise ship a code with a hole cleared for a logo that
+    /// never appears.
     pub fn from_bytes(data: Vec<u8>) -> Result<LogoConfig, Error> {
         let format = sniff(&data)?;
-        let (pixel_w, pixel_h) = probe_dimensions(format, &data)?;
+        let (pixel_w, pixel_h) = match format {
+            ImageFormat::Png => png_dimensions(&data)?,
+            ImageFormat::Jpeg => jpeg_dimensions(&data)?,
+        };
         Ok(LogoConfig {
             data,
             format,
-            size_ratio: 0.25,
-            padding: 1.0,
+            size_ratio: Self::DEFAULT_SIZE_RATIO,
+            padding: Self::DEFAULT_PADDING,
             pixel_w,
             pixel_h,
         })
@@ -54,33 +69,128 @@ fn sniff(data: &[u8]) -> Result<ImageFormat, Error> {
     }
 }
 
-fn probe_dimensions(format: ImageFormat, data: &[u8]) -> Result<(u32, u32), Error> {
-    match format {
-        ImageFormat::Png => {
-            // IHDR width/height are bytes 16..24 of a valid PNG.
-            if data.len() < 24 {
-                return Err(Error::LogoDecode("png truncated before IHDR".into()));
-            }
-            let be = |r: std::ops::Range<usize>| -> u32 {
-                u32::from_be_bytes([
-                    data[r.start],
-                    data[r.start + 1],
-                    data[r.start + 2],
-                    data[r.start + 3],
-                ])
-            };
-            Ok((be(16..20), be(20..24)))
-        }
-        ImageFormat::Jpeg => {
-            let mut dec = zune_jpeg::JpegDecoder::new(data);
-            dec.decode_headers()
-                .map_err(|e| Error::LogoDecode(e.to_string()))?;
-            let (w, h) = dec
-                .dimensions()
-                .ok_or_else(|| Error::LogoDecode("jpeg dimensions unavailable".into()))?;
-            Ok((w as u32, h as u32))
-        }
+/// Dimensions of a PNG, after checking that its pixel data is all there.
+///
+/// Walks the chunk table only, so it costs nothing regardless of image
+/// size. Damage up to and including the pixel data is rejected: a file that
+/// stops inside a chunk, that has no image data at all, or whose image data
+/// is not in one piece. Damage after the pixel data is not, because the
+/// image is complete by then and decoders read no further: a file missing
+/// its end marker, or carrying a cut-off trailing chunk, still decodes.
+/// Corruption *inside* a chunk's data is not visible here; that is still
+/// only caught when the pixels are decoded.
+fn png_dimensions(data: &[u8]) -> Result<(u32, u32), Error> {
+    let be = |at: usize| -> u32 {
+        u32::from_be_bytes([data[at], data[at + 1], data[at + 2], data[at + 3]])
+    };
+    let truncated = |why: &str| Error::LogoDecode(format!("png is truncated: {why}"));
+    // The signature is followed by an IHDR chunk whose 13 data bytes carry
+    // the width and height.
+    if data.len() < 33 {
+        return Err(truncated("its header is incomplete"));
     }
+    if &data[12..16] != b"IHDR" {
+        return Err(Error::LogoDecode(
+            "png does not start with an IHDR chunk".into(),
+        ));
+    }
+    let (width, height) = (be(16), be(20));
+    let mut at = 8;
+    // Bytes of image data in the chunks passed so far, and whether the IDAT
+    // run has been seen to end (a chunk of another kind follows it).
+    let mut image_data = 0u64;
+    let mut past_image_data = false;
+    let mut seen_idat = false;
+    // The outcome once the file turns out to be damaged: harmless after the
+    // pixel data, a missing logo before it.
+    let damaged = |past_image_data: bool, why: &str| {
+        if past_image_data {
+            Ok((width, height))
+        } else {
+            Err(truncated(why))
+        }
+    };
+    loop {
+        let rest = &data[at..];
+        let Some(header) = rest.get(..8) else {
+            // Fewer than eight bytes are left: not a chunk's length and
+            // kind together. They could begin another IDAT chunk, so the
+            // image data cannot be known to be complete.
+            return damaged(past_image_data, "it has no end marker");
+        };
+        let len = u32::from_be_bytes([header[0], header[1], header[2], header[3]]);
+        let kind = &header[4..8];
+        if kind == b"IEND" {
+            if image_data == 0 {
+                return Err(Error::LogoDecode("png has no pixel data".into()));
+            }
+            return Ok((width, height));
+        }
+        if kind == b"IDAT" {
+            if past_image_data {
+                // The image data of a PNG is one unbroken run of IDAT
+                // chunks, and a decoder reads the first run alone. With the
+                // image split around another chunk it fails, and the logo
+                // would be dropped without a word. No encoder writes such a
+                // file: it is refused here, where the reason can be given.
+                return Err(Error::LogoDecode(
+                    "png has image data after other chunks".into(),
+                ));
+            }
+            seen_idat = true;
+        } else if seen_idat {
+            past_image_data = true;
+        }
+        // The end is summed without a limit: in `usize`, a corrupt length
+        // near u32::MAX would wrap on a 32-bit target (WebAssembly is one)
+        // and send the walk back over the same chunk for ever.
+        let end = at as u64 + 12 + len as u64;
+        if end > data.len() as u64 {
+            return damaged(past_image_data, "its data ends inside a chunk");
+        }
+        if kind == b"IDAT" {
+            image_data += len as u64;
+        }
+        at = end as usize;
+    }
+}
+
+/// Dimensions of a JPEG, from its frame header.
+fn jpeg_dimensions(data: &[u8]) -> Result<(u32, u32), Error> {
+    let mut dec = zune_jpeg::JpegDecoder::new(data);
+    dec.decode_headers()
+        .map_err(|e| Error::LogoDecode(e.to_string()))?;
+    let (w, h) = dec
+        .dimensions()
+        .ok_or_else(|| Error::LogoDecode("jpeg dimensions unavailable".into()))?;
+    Ok((w as u32, h as u32))
+}
+
+/// How a JPEG stores its samples, as far as a writer that passes the bytes
+/// through untouched is concerned.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum JpegSamples {
+    /// One component per pixel.
+    Gray,
+    /// Three YCbCr components: what PDF's `/DeviceRGB` with `/DCTDecode`
+    /// decodes by default.
+    YCbCr,
+    /// Anything else (RGB-, CMYK- or YCCK-coded): the bytes cannot be
+    /// handed to another format as-is and must be decoded to RGB first.
+    NeedsConversion,
+}
+
+/// Classify a JPEG by the colour space its samples are stored in.
+pub(crate) fn jpeg_samples(data: &[u8]) -> Result<JpegSamples, Error> {
+    use zune_jpeg::zune_core::colorspace::ColorSpace;
+    let mut dec = zune_jpeg::JpegDecoder::new(data);
+    dec.decode_headers()
+        .map_err(|e| Error::LogoDecode(e.to_string()))?;
+    Ok(match dec.get_input_colorspace() {
+        Some(ColorSpace::Luma) => JpegSamples::Gray,
+        Some(ColorSpace::YCbCr) => JpegSamples::YCbCr,
+        _ => JpegSamples::NeedsConversion,
+    })
 }
 
 /// Fully decode to interleaved RGBA8.

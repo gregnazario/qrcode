@@ -232,3 +232,76 @@ fn pdf_isolates_gradient_pattern_runs() {
         "expected one scn per gradient run ({expected_runs}), got {scn_count}"
     );
 }
+
+/// The single image XObject of a PDF, as (dictionary, stream bytes).
+fn image_xobject(bytes: &[u8]) -> (lopdf::Dictionary, Vec<u8>) {
+    let doc = lopdf::Document::load_from(std::io::Cursor::new(bytes)).expect("valid pdf");
+    let pages = doc.get_pages();
+    let page = doc.get_object(pages[&1]).unwrap().as_dict().unwrap();
+    let xobjects = page.get(b"Resources").unwrap().as_dict().unwrap();
+    let xobjects = xobjects.get(b"XObject").unwrap().as_dict().unwrap();
+    let image = doc
+        .get_object(xobjects.get(b"Im0").unwrap().as_reference().unwrap())
+        .unwrap();
+    let stream = image.as_stream().unwrap();
+    (stream.dict.clone(), stream.content.clone())
+}
+
+fn scene_with_logo(logo: &[u8]) -> qrkit::scene::VectorScene {
+    QrBuilder::new(Content::Text("jpeg colour space".into()))
+        .unwrap()
+        .style(StyleConfig::new().logo(Some(LogoConfig::from_bytes(logo.to_vec()).unwrap())))
+        .build()
+        .unwrap()
+        .scene
+}
+
+#[test]
+fn pdf_embeds_each_jpeg_colour_space_correctly() {
+    // A JPEG logo is passed straight through to the PDF (/DCTDecode), so
+    // the colour space the PDF declares must match the JPEG's components.
+    // Declaring RGB for a grayscale or CMYK file makes renderers drop the
+    // image: the logo came out as a blank square.
+    let (dict, content) = image_xobject(&pdf::write(&scene_with_logo(include_bytes!(
+        "fixtures/logo-gray.jpg"
+    ))));
+    assert_eq!(
+        dict.get(b"ColorSpace").unwrap(),
+        &lopdf::Object::Name(b"DeviceGray".to_vec())
+    );
+    assert_eq!(
+        dict.get(b"Filter").unwrap(),
+        &lopdf::Object::Name(b"DCTDecode".to_vec())
+    );
+    assert_eq!(content, include_bytes!("fixtures/logo-gray.jpg"));
+
+    let (dict, content) = image_xobject(&pdf::write(&scene_with_logo(include_bytes!(
+        "fixtures/logo-rgb.jpg"
+    ))));
+    assert_eq!(
+        dict.get(b"ColorSpace").unwrap(),
+        &lopdf::Object::Name(b"DeviceRGB".to_vec())
+    );
+    assert_eq!(
+        dict.get(b"Filter").unwrap(),
+        &lopdf::Object::Name(b"DCTDecode".to_vec())
+    );
+    assert_eq!(content, include_bytes!("fixtures/logo-rgb.jpg"));
+
+    // CMYK cannot be handed to a PDF as RGB: it is decoded and embedded as
+    // raw RGB samples, which must still be the right colour (yellow).
+    let (dict, content) = image_xobject(&pdf::write(&scene_with_logo(include_bytes!(
+        "fixtures/logo-cmyk.jpg"
+    ))));
+    assert_eq!(
+        dict.get(b"ColorSpace").unwrap(),
+        &lopdf::Object::Name(b"DeviceRGB".to_vec())
+    );
+    assert!(
+        dict.get(b"Filter").is_err(),
+        "converted JPEG carries raw samples"
+    );
+    assert_eq!(content.len(), 64 * 48 * 3);
+    let centre = (24 * 64 + 32) * 3;
+    assert_eq!(&content[centre..centre + 3], &[255, 255, 0]);
+}

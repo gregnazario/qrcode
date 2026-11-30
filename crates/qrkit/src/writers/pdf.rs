@@ -4,7 +4,7 @@
 //! 1 catalog, 2 pages, 3 page, 4 content stream, then one shading + pattern
 //! object pair per unique gradient, one ExtGState object per unique fill
 //! alpha below 1, then the logo image XObject (plus a gray /SMask object
-//! when a PNG logo has translucency). The whole document is assembled as a
+//! when the logo has translucency). The whole document is assembled as a
 //! `Vec<u8>` because image streams are raw binary.
 
 use super::common::{collect_gradients, linear_endpoints};
@@ -147,9 +147,12 @@ pub fn write(scene: &VectorScene) -> Vec<u8> {
     if let Some(stream) = &logo {
         let img = scene.logo.as_ref().expect("logo streams imply a logo");
         match stream {
-            LogoStreams::Jpeg(bytes) => {
+            LogoStreams::Jpeg { bytes, gray } => {
+                // DCTDecode defaults to DeviceRGB and converts from YCbCr;
+                // a one-component file must be declared DeviceGray instead.
+                let color_space = if *gray { "/DeviceGray" } else { "/DeviceRGB" };
                 let mut body = format!(
-                    "<< /Type /XObject /Subtype /Image /Width {} /Height {} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length {} >>\nstream\n",
+                    "<< /Type /XObject /Subtype /Image /Width {} /Height {} /ColorSpace {color_space} /BitsPerComponent 8 /Filter /DCTDecode /Length {} >>\nstream\n",
                     img.pixel_w,
                     img.pixel_h,
                     bytes.len()
@@ -159,7 +162,7 @@ pub fn write(scene: &VectorScene) -> Vec<u8> {
                 body.extend_from_slice(b"\nendstream");
                 aux.push(body);
             }
-            LogoStreams::Png { rgb, smask } => {
+            LogoStreams::Rgb { rgb, smask } => {
                 let smask_ref = match smask {
                     Some(_) => format!(" /SMask {smask_id} 0 R"),
                     None => String::new(),
@@ -237,39 +240,57 @@ fn push_obj(out: &mut Vec<u8>, offsets: &mut Vec<usize>, body: &[u8]) {
     out.extend_from_slice(b"\nendobj\n");
 }
 
-/// Fully decoded logo sample data ready for stream embedding.
+/// Logo data ready for stream embedding.
 enum LogoStreams {
-    /// Verbatim JPEG bytes (embedded with /DCTDecode).
-    Jpeg(Vec<u8>),
-    /// Interleaved RGB8 samples plus a gray alpha mask when any pixel is
-    /// translucent (`None` when the PNG is fully opaque).
-    Png {
+    /// JPEG bytes passed through untouched (`/DCTDecode`). Only valid for
+    /// the colour spaces PDF decodes by default: grayscale or YCbCr.
+    Jpeg { bytes: Vec<u8>, gray: bool },
+    /// Decoded RGB8 samples (PNG logos, and JPEGs in any other colour
+    /// space) plus a gray alpha mask when any pixel is translucent (`None`
+    /// when the logo is fully opaque).
+    Rgb {
         rgb: Vec<u8>,
         smask: Option<Vec<u8>>,
     },
 }
 
-/// Decode a logo for embedding; `None` when a PNG cannot be decoded.
+/// Decode a logo for embedding; `None` when it cannot be decoded.
 fn logo_streams(img: &EmbeddedImage) -> Option<LogoStreams> {
-    match img.format {
-        ImageFormat::Jpeg => Some(LogoStreams::Jpeg(img.bytes.clone())),
-        ImageFormat::Png => {
-            let (w, h, rgba) = decode_rgba(img.format, &img.bytes).ok()?;
-            let px = (w as usize) * (h as usize);
-            let mut rgb = Vec::with_capacity(px * 3);
-            let mut alpha = Vec::with_capacity(px);
-            for p in rgba.chunks_exact(4) {
-                rgb.extend_from_slice(&p[0..3]);
-                alpha.push(p[3]);
+    let rgba = match img.format {
+        ImageFormat::Jpeg => match crate::logo::jpeg_samples(&img.bytes) {
+            Ok(crate::logo::JpegSamples::Gray) => {
+                return Some(LogoStreams::Jpeg {
+                    bytes: img.bytes.clone(),
+                    gray: true,
+                })
             }
-            let smask = if alpha.iter().any(|&a| a != 255) {
-                Some(alpha)
-            } else {
-                None
-            };
-            Some(LogoStreams::Png { rgb, smask })
-        }
+            Ok(crate::logo::JpegSamples::YCbCr) => {
+                return Some(LogoStreams::Jpeg {
+                    bytes: img.bytes.clone(),
+                    gray: false,
+                })
+            }
+            Ok(crate::logo::JpegSamples::NeedsConversion) => {
+                decode_rgba(img.format, &img.bytes).ok()?
+            }
+            Err(_) => return None,
+        },
+        ImageFormat::Png => decode_rgba(img.format, &img.bytes).ok()?,
+    };
+    let (w, h, rgba) = rgba;
+    let px = (w as usize) * (h as usize);
+    let mut rgb = Vec::with_capacity(px * 3);
+    let mut alpha = Vec::with_capacity(px);
+    for p in rgba.chunks_exact(4) {
+        rgb.extend_from_slice(&p[0..3]);
+        alpha.push(p[3]);
     }
+    let smask = if alpha.iter().any(|&a| a != 255) {
+        Some(alpha)
+    } else {
+        None
+    };
+    Some(LogoStreams::Rgb { rgb, smask })
 }
 
 fn gradient_stops(fill: &Fill) -> (Rgba, Rgba) {

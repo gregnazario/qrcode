@@ -183,3 +183,37 @@ fn eps_translucent_background_blends_over_white() {
         .expect("color present");
     assert!(first.starts_with("0.502 0.502 0.502"), "got: {first}");
 }
+
+#[test]
+fn eps_paints_a_gradient_background() {
+    // SVG, PDF and the rasterizer all paint a gradient background; EPS
+    // used to skip it silently (and still emitted its shading dictionary,
+    // unused).
+    let img = QrBuilder::new(Content::Text("eps gradient bg".into()))
+        .unwrap()
+        .style(
+            StyleConfig::new().background(Some(qrkit::scene::Fill::LinearGradient {
+                from: qrkit::scene::Rgba::WHITE,
+                to: qrkit::scene::Rgba::BLACK,
+                angle_deg: 45.0,
+            })),
+        )
+        .build()
+        .unwrap();
+    let s = String::from_utf8(eps::write(&img.scene)).unwrap();
+    let painted = s
+        .find("closepath clip\nQKS0 shfill")
+        .expect("background must be painted with its shading");
+    let modules = s
+        .find(" fill\n")
+        .or_else(|| s.find(" eofill\n"))
+        .expect("modules are painted");
+    assert!(
+        painted < modules,
+        "background must be painted before the modules"
+    );
+    assert!(
+        !s.contains("rectfill"),
+        "a gradient background is shaded, not solid-filled"
+    );
+}

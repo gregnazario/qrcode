@@ -1,5 +1,6 @@
 //! QR matrix encoding and matrix -> VectorScene composition.
 
+use crate::logo::LogoConfig;
 use crate::scene::{CornerRadii, EmbeddedImage, FillRule, PathCmd, SceneItem, Shape, VectorScene};
 use crate::style::{Ecc, EyeShape, ModuleShape, StyleConfig, Version};
 use crate::Error;
@@ -91,9 +92,28 @@ pub fn render(matrix: &Matrix, style: &StyleConfig) -> VectorScene {
         logo: None,
     };
 
+    // Logo geometry. `StyleConfig::validate` warns about a ratio outside
+    // 0.1..=0.33, but a non-finite or negative value would poison every
+    // coordinate derived from it, so both settings fall back to their
+    // defaults in that case. Zero keeps its meaning: a ratio of zero draws
+    // no logo, as it always has.
+    let logo = style.logo.as_ref().map(|l| {
+        let ratio = if l.size_ratio.is_finite() && l.size_ratio >= 0.0 {
+            l.size_ratio.min(1.0)
+        } else {
+            LogoConfig::DEFAULT_SIZE_RATIO
+        };
+        let padding = if l.padding.is_finite() && l.padding >= 0.0 {
+            l.padding.min(n as f32)
+        } else {
+            LogoConfig::DEFAULT_PADDING
+        };
+        (l, ratio, padding)
+    });
+
     // Logo clearing box in module coordinates (centered).
-    let logo_clear = style.logo.as_ref().map(|l| {
-        let half = l.size_ratio * n as f32 / 2.0 + l.padding;
+    let logo_clear = logo.as_ref().map(|(_, ratio, padding)| {
+        let half = ratio * n as f32 / 2.0 + padding;
         (
             n as f32 / 2.0 - half,
             n as f32 / 2.0 - half,
@@ -124,8 +144,8 @@ pub fn render(matrix: &Matrix, style: &StyleConfig) -> VectorScene {
     }
 
     // Logo placement (contain-fit inside a centered square box).
-    if let Some(l) = &style.logo {
-        let box_side = l.size_ratio * n as f32;
+    if let Some((l, ratio, _)) = &logo {
+        let box_side = ratio * n as f32;
         let scale = box_side / l.pixel_w.max(l.pixel_h) as f32;
         let (dw, dh) = (l.pixel_w as f32 * scale, l.pixel_h as f32 * scale);
         let c = size / 2.0;

@@ -113,18 +113,35 @@ pub fn render_to_bytes(
     Ok((Some(bytes), warnings))
 }
 
+/// Longest side of a PNG the web app will render.
+///
+/// The resolution and the margin can both arrive through a permalink, so
+/// neither can be trusted to be reasonable: this keeps a crafted link from
+/// locking up the tab.
+const MAX_PNG_SIDE_PX: u32 = 4096;
+
+/// The widest margin a configuration may ask for, in modules.
+///
+/// The web app's control stops at 16. Beyond this the code is a speck in a
+/// field of white, and at the lowest resolution the field alone would
+/// outgrow [`MAX_PNG_SIDE_PX`].
+const MAX_MARGIN_MODULES: u32 = 64;
+
+/// Pixels per module for a PNG of a scene of `scene_size` modules: the
+/// resolution asked for, in 1..=256, lowered to the largest whole number
+/// that keeps the image within [`MAX_PNG_SIDE_PX`].
+pub fn png_px_per_module(scene_size: f32, requested: u32) -> u32 {
+    let fits = (MAX_PNG_SIDE_PX as f32 / scene_size).floor();
+    requested.clamp(1, 256).min(fits.max(1.0) as u32)
+}
+
 /// Build the QrImage (plus png resolution, warnings, and the payload) shared
 /// by every entry point.
 fn build(config_json: &str) -> Result<(qrkit::builder::QrImage, u32, Vec<String>, String), String> {
     let cfg: WConfig = serde_json::from_str(config_json).map_err(|e| format!("config: {e}"))?;
     // PNG resolution (pixels per module) is a writer param, not part of
     // StyleConfig — read it before the style is consumed.
-    let px = cfg
-        .style
-        .as_ref()
-        .and_then(|s| s.px)
-        .unwrap_or(24)
-        .clamp(1, 256);
+    let requested_px = cfg.style.as_ref().and_then(|s| s.px).unwrap_or(24);
     let content = to_content(cfg.content)?;
     let payload = content.payload().map_err(|e| e.to_string())?;
     let style = cfg.style.map(to_style).transpose()?.unwrap_or_default();
@@ -132,6 +149,7 @@ fn build(config_json: &str) -> Result<(qrkit::builder::QrImage, u32, Vec<String>
         .map_err(|e| e.to_string())?
         .style(style);
     let img = builder.build().map_err(|e| e.to_string())?;
+    let px = png_px_per_module(img.scene.size, requested_px);
     let warnings = img.warnings.clone();
     Ok((img, px, warnings, payload))
 }
@@ -425,7 +443,7 @@ fn to_style(s: WStyle) -> Result<qrkit::style::StyleConfig, String> {
         } else {
             Version::Auto
         })
-        .margin_modules(s.margin.unwrap_or(4))
+        .margin_modules(s.margin.unwrap_or(4).min(MAX_MARGIN_MODULES))
         .shape(shape)
         .eye_shape(eye)
         .fill(fill)

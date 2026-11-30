@@ -297,3 +297,102 @@ fn kitty_single_chunk_transmission_terminates() {
         "single-chunk transmission must carry m=0 (terminates): {only:?}"
     );
 }
+
+#[test]
+fn sixel_keeps_pure_black_and_white() {
+    // 2x6: left column black, right column white. The palette must carry
+    // the colours actually present. (It used to carry the centre of each
+    // quantization bucket, which turned white into cream and black into a
+    // bluish dark gray, so every sixel QR sat in a cream box.)
+    let mut rgba = Vec::new();
+    for _ in 0..6 {
+        rgba.extend_from_slice(&[0, 0, 0, 255]);
+        rgba.extend_from_slice(&[255, 255, 255, 255]);
+    }
+    let out = String::from_utf8(sixel::encode(&rgba, 2, 6)).unwrap();
+    assert!(out.contains("#0;2;0;0;0"), "black must be black: {out}");
+    assert!(
+        out.contains("#1;2;100;100;100"),
+        "white must be white: {out}"
+    );
+}
+
+#[test]
+fn term_auto_falls_back_to_half_blocks_inside_multiplexers() {
+    use qrkit::writers::term_auto::detect_with;
+    // A multiplexer inherits the outer terminal's variables but interprets
+    // the byte stream itself: without passthrough it swallows image data,
+    // so `auto` printed nothing at all. Half-blocks always get through.
+    let cases: [(&str, &str); 4] = [
+        ("TMUX", "KITTY_WINDOW_ID"),
+        ("TMUX", "TERM_PROGRAM"),
+        ("STY", "WEZTERM_EXECUTABLE"),
+        ("STY", "LC_TERMINAL"),
+    ];
+    for (multiplexer, hint) in cases {
+        let value = if hint == "TERM_PROGRAM" {
+            "iTerm.app"
+        } else if hint == "LC_TERMINAL" {
+            "iTerm2"
+        } else {
+            "1"
+        };
+        let detected = detect_with(&|k| match k {
+            k if k == multiplexer => Some("1".into()),
+            k if k == hint => Some(value.into()),
+            _ => None,
+        });
+        assert_eq!(
+            detected,
+            TermImage::AnsiBlocks,
+            "{multiplexer} set with {hint}"
+        );
+    }
+}
+
+#[test]
+fn an_image_protocol_is_wrapped_for_tmux_passthrough() {
+    use qrkit::writers::term_auto::wrap_for_multiplexer_with;
+    let in_tmux = |bytes: Vec<u8>| wrap_for_multiplexer_with(bytes, &|| true);
+    // Kitty's protocol: an APC, which both opens and closes with an escape.
+    let kitty = b"\x1b_Ga=T,f=100,q=2;AAAA\x1b\\\n".to_vec();
+    assert_eq!(
+        in_tmux(kitty.clone()),
+        b"\x1bPtmux;\x1b\x1b_Ga=T,f=100,q=2;AAAA\x1b\x1b\\\x1b\\\n".to_vec(),
+        "inside a `tmux;` device-control string, every escape doubled"
+    );
+    // iTerm2's: an OSC closed with a bell.
+    let iterm = b"\x1b]1337;File=inline=1:QUJD\n\x07".to_vec();
+    assert_eq!(
+        in_tmux(iterm.clone()),
+        b"\x1bPtmux;\x1b\x1b]1337;File=inline=1:QUJD\n\x07\x1b\\".to_vec()
+    );
+    // Not going through tmux: byte for byte as written.
+    assert_eq!(wrap_for_multiplexer_with(kitty.clone(), &|| false), kitty);
+}
+
+#[test]
+fn output_is_wrapped_only_when_it_goes_through_tmux() {
+    use qrkit::writers::term_auto::goes_through_tmux;
+    let inside = |tmux: Option<&str>, term: Option<&str>, sty: Option<&str>| {
+        goes_through_tmux(&|k| match k {
+            "TMUX" => tmux.map(str::to_string),
+            "TERM" => term.map(str::to_string),
+            "STY" => sty.map(str::to_string),
+            _ => None,
+        })
+    };
+    // A pane: tmux names its own terminal in TERM.
+    for term in ["screen", "screen-256color", "tmux-256color"] {
+        assert!(inside(Some("/tmp/s,0,0"), Some(term), None), "{term}");
+    }
+    // TMUX outlives tmux in what was started from a pane. A terminal
+    // emulator launched from tmux carries the variable and its own TERM:
+    // wrapping there would cost it its images.
+    assert!(!inside(Some("/tmp/s,0,0"), Some("xterm-256color"), None));
+    assert!(!inside(Some("/tmp/s,0,0"), Some("xterm-kitty"), None));
+    assert!(!inside(Some("/tmp/s,0,0"), None, None));
+    // Not tmux at all.
+    assert!(!inside(None, Some("screen"), None));
+    assert!(!inside(None, None, Some("/tmp/s")));
+}
