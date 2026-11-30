@@ -136,3 +136,64 @@ fn run(cli: &Cli) -> Result<(), String> {
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::raster_note;
+    use qrkit::builder::QrBuilder;
+    use qrkit::content::Content;
+    use qrkit::style::{StyleConfig, Version};
+
+    #[test]
+    fn a_resolution_that_fits_is_not_mentioned() {
+        let img = QrBuilder::new(Content::Text("x".into()))
+            .unwrap()
+            .build()
+            .unwrap();
+        assert_eq!(raster_note(&img, 24), None);
+        // Exactly what fits: 8192 px at 24 px per module is 341 modules.
+        let img = QrBuilder::new(Content::Text("x".into()))
+            .unwrap()
+            .style(
+                StyleConfig::new()
+                    .version(Version::Fixed(40))
+                    .margin_modules((341 - 177) / 2),
+            )
+            .build()
+            .unwrap();
+        assert_eq!(img.scene.size, 341.0);
+        assert_eq!(raster_note(&img, 24), None);
+    }
+
+    #[test]
+    fn a_lowered_resolution_is_announced_with_its_new_value() {
+        // 185 modules: 44 px per module is the most that stays within 8192.
+        let img = QrBuilder::new(Content::Text("x".into()))
+            .unwrap()
+            .style(StyleConfig::new().version(Version::Fixed(40)))
+            .build()
+            .unwrap();
+        assert_eq!(
+            raster_note(&img, 256),
+            Some("--px 256 lowered to 44, the most that keeps the image within 8192 px".into())
+        );
+        assert_eq!(raster_note(&img, 44), None, "what fits needs no note");
+    }
+
+    #[test]
+    fn a_margin_that_leaves_nothing_drawable_is_announced() {
+        let img = QrBuilder::new(Content::Text("x".into()))
+            .unwrap()
+            .style(StyleConfig::new().margin_modules(100_000))
+            .build()
+            .unwrap();
+        assert_eq!(
+            raster_note(&img, 1),
+            Some(
+                "the image would be wider than 8192 px even at 1 px per module, so it is drawn blank; \
+                 lower --margin or --version"
+                    .into()
+            )
+        );
+    }
+}
