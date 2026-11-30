@@ -21,7 +21,7 @@ jobs:
   publish:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - uses: dtolnay/rust-toolchain@stable
 
@@ -34,6 +34,23 @@ jobs:
             | jq -r '.packages[] | select(.name=="qrkit") | .version')
           if [ "$TAG" != "$VERSION" ]; then
             echo "::error::tag $GITHUB_REF_NAME does not match qrkit version $VERSION — bump the workspace version first" >&2
+            exit 1
+          fi
+
+      - name: Refuse a CLI that does not require this qrkit
+        # Both crates take their version from the workspace, but the CLI's
+        # dependency requirement is written by hand. A user installing
+        # qrkit-cli is given whichever qrkit satisfies that requirement, so
+        # if it is left behind, a new CLI is paired with the old library it
+        # was not built against.
+        run: |
+          VERSION=$(cargo metadata --no-deps --format-version 1 \
+            | jq -r '.packages[] | select(.name=="qrkit") | .version')
+          REQUIREMENT=$(cargo metadata --no-deps --format-version 1 \
+            | jq -r '.packages[] | select(.name=="qrkit-cli")
+                      | .dependencies[] | select(.name=="qrkit") | .req')
+          if [ "$REQUIREMENT" != "^$VERSION" ]; then
+            echo "::error::qrkit-cli requires qrkit $REQUIREMENT but this release is $VERSION — set version = \"$VERSION\" on the qrkit dependency in crates/qrkit-cli/Cargo.toml" >&2
             exit 1
           fi
 
@@ -79,6 +96,6 @@ jobs:
           exit 1
 
       - name: Create GitHub Release
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           generate_release_notes: true
