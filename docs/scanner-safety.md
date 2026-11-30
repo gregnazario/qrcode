@@ -15,6 +15,13 @@ protocols embed the PNG output, whose encoder carries its own decode test).
 If a style combination fails to decode, it's a bug — geometry changes
 until it passes.
 
+The files themselves are checked as well. A rasterizer that both draws and
+is decoded proves the geometry, but nothing about what a viewer receives:
+a writer can leave a gradient unpainted, or embed an image in a colour
+space a viewer draws blank, and still pass. So the SVG, PDF and EPS files
+are rendered by other software (resvg, hayro, and Ghostscript for EPS) and
+decoded, and the colours they show are compared with the ones asked for.
+
 ## Eye geometry is decode-capped
 
 Decoders find a QR by matching its three **finder patterns** ("eyes") — a

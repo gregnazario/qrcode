@@ -95,9 +95,12 @@ $ qrkit url "https://example.com" --format sixel --px 16
 | Gradients | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ (quantized) | ✔ (per module) |
 | Translucency | ✔ | ✔ | blended | ✔ | ✔ | blended | blended |
 | Logo embedding | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✖ |
-| Scannability gate | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ |
+| Decode-tested | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ |
 
-Every format is held to the same decode gate: the rasterizer + rqrr
-round-trip tests assert that rendered output decodes back to the exact
-payload across all 40 style combinations (see
+Every format is decode-tested, though not all in the same way. The SVG,
+PDF, EPS and PNG files are rendered by software that is not this library
+and decoded back to the exact payload. The rasterizer's output is decoded
+across all 40 style combinations. The half-block and sixel outputs are
+decoded end to end, and the kitty and iTerm2 protocols carry that same
+PNG, so they are covered through it (see
 [scanner safety](scanner-safety.md)).
