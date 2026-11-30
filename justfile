@@ -13,7 +13,11 @@ fmt:
 lint:
     cargo clippy --workspace --all-targets -- -D warnings
 
-check: fmt lint test
+doc:
+    RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps --document-private-items
+
+# What CI runs.
+check: fmt lint test doc
 
 build-wasm:
     wasm-pack build crates/qrkit-wasm --target web --out-dir ../../web/pkg

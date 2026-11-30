@@ -21,7 +21,7 @@ your browser — nothing leaves it) ·
 ## Quick start (CLI)
 
 ```console
-$ cargo install --path crates/qrkit-cli
+$ cargo install qrkit-cli        # or, from a checkout: cargo install --path crates/qrkit-cli
 
 $ qrkit url "https://example.com/promo" \
     --shape dots --fg "#0d47a1" --gradient linear --gradient-to "#42a5f5" --gradient-angle 45 \
@@ -85,34 +85,39 @@ $ just serve          # http://127.0.0.1:8080
 ```
 
 Pick a content type, fill the form, style it live (colors, gradients,
-shapes, eyes, logo), download SVG/PDF/EPS. In-app documentation is on the
+shapes, eyes, logo), download SVG/PDF/EPS/PNG. In-app documentation is on the
 [Docs](https://gregnazario.github.io/qrcode/docs.html) page. Everything
 runs client-side.
 
 ## Development
 
 ```console
-$ just check          # fmt + clippy -D warnings + full test suite (90 tests)
+$ just check          # what CI runs: fmt, clippy -D warnings, the docs build, the full test suite
 $ just build-wasm     # wasm-pack build for the web app
 $ just serve          # local static server for web/
 ```
 
-The test suite's centerpiece is the decode gate: every style combination is
-rasterized and decoded back with rqrr, asserting exact payload round-trips
+The test suite's centerpiece is the decode gate. Every style combination is
+rasterized and decoded back with rqrr, asserting exact payload round-trips.
+The SVG, PDF and EPS files themselves are rendered by other software and
+decoded too, and the colours they show compared with the ones asked for
 (see [scanner safety](docs/scanner-safety.md)).
 
 ### Releasing
 
 Publishing is tag-driven. Bump `version` in the root `Cargo.toml` (the
-whole workspace shares it), commit, then:
+whole workspace shares it), and with it the `qrkit` requirement in
+`crates/qrkit-cli/Cargo.toml`, commit, then:
 
 ```console
-$ git tag v0.1.0
-$ git push origin main v0.1.0
+$ git tag v0.1.1
+$ git push origin v0.1.1
 ```
 
 The [publish workflow](.github/workflows/publish.yml) refuses tags that
-don't match the crate version, runs the full gate suite, publishes `qrkit`
-then `qrkit-cli` to crates.io, and opens a GitHub Release. One-time setup:
+don't match the crate version, and a CLI whose `qrkit` requirement has not
+moved with it: a user installing `qrkit-cli` is given whichever `qrkit` on
+crates.io satisfies that requirement. It runs the full gate suite, publishes
+`qrkit` then `qrkit-cli` to crates.io, and opens a GitHub Release. One-time setup:
 add a `CARGO_REGISTRY_TOKEN` secret to the repo (crates.io → Account
 Settings → API Tokens, scopes *publish-new* + *publish-update*).
