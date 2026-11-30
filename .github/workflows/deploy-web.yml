@@ -18,18 +18,27 @@ jobs:
   build:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: wasm32-unknown-unknown
+
+      - uses: Swatinem/rust-cache@v2
 
       - uses: jetli/wasm-pack-action@v0.4.0
 
       - name: Build WASM package
         run: wasm-pack build crates/qrkit-wasm --target web --out-dir ../../web/pkg
 
-      - uses: actions/upload-pages-artifact@v3
+      # GitHub Pages caches each asset for ten minutes on its own, so a
+      # returning visitor can load a new app.js with the previous build's
+      # WebAssembly module. A version in every URL makes a deploy appear
+      # all at once.
+      - name: Version the assets
+        run: scripts/stamp-web-assets
+
+      - uses: actions/upload-pages-artifact@v5
         with:
           path: web
 
@@ -41,4 +50,4 @@ jobs:
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - id: deployment
-        uses: actions/deploy-pages@v4
+        uses: actions/deploy-pages@v5
