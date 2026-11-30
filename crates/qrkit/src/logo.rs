@@ -73,11 +73,12 @@ fn sniff(data: &[u8]) -> Result<ImageFormat, Error> {
 ///
 /// Walks the chunk table only, so it costs nothing regardless of image
 /// size. Damage up to and including the pixel data is rejected: a file that
-/// stops inside a chunk, or that has no image data at all. Damage after it
-/// is not, because the image is complete by then and decoders read no
-/// further: a file missing its end marker, or carrying a cut-off trailing
-/// chunk, still decodes. Corruption *inside* a chunk's data is not visible
-/// here; that is still only caught when the pixels are decoded.
+/// stops inside a chunk, that has no image data at all, or whose image data
+/// is not in one piece. Damage after the pixel data is not, because the
+/// image is complete by then and decoders read no further: a file missing
+/// its end marker, or carrying a cut-off trailing chunk, still decodes.
+/// Corruption *inside* a chunk's data is not visible here; that is still
+/// only caught when the pixels are decoded.
 fn png_dimensions(data: &[u8]) -> Result<(u32, u32), Error> {
     let be = |at: usize| -> u32 {
         u32::from_be_bytes([data[at], data[at + 1], data[at + 2], data[at + 3]])
@@ -99,6 +100,7 @@ fn png_dimensions(data: &[u8]) -> Result<(u32, u32), Error> {
     // run has been seen to end (a chunk of another kind follows it).
     let mut image_data = 0u64;
     let mut past_image_data = false;
+    let mut seen_idat = false;
     // The outcome once the file turns out to be damaged: harmless after the
     // pixel data, a missing logo before it.
     let damaged = |past_image_data: bool, why: &str| {
@@ -124,7 +126,19 @@ fn png_dimensions(data: &[u8]) -> Result<(u32, u32), Error> {
             }
             return Ok((width, height));
         }
-        if kind != b"IDAT" && image_data > 0 {
+        if kind == b"IDAT" {
+            if past_image_data {
+                // The image data of a PNG is one unbroken run of IDAT
+                // chunks, and a decoder reads the first run alone. With the
+                // image split around another chunk it fails, and the logo
+                // would be dropped without a word. No encoder writes such a
+                // file: it is refused here, where the reason can be given.
+                return Err(Error::LogoDecode(
+                    "png has image data after other chunks".into(),
+                ));
+            }
+            seen_idat = true;
+        } else if seen_idat {
             past_image_data = true;
         }
         // The end is summed without a limit: in `usize`, a corrupt length

@@ -205,3 +205,87 @@ fn a_corrupt_chunk_length_is_refused() {
         assert!(matches!(err, qrkit::Error::LogoDecode(_)), "{err:?}");
     }
 }
+
+/// CRC-32 as PNG uses it.
+fn crc32(bytes: &[u8]) -> u32 {
+    let mut c = 0xFFFF_FFFFu32;
+    for &b in bytes {
+        c ^= u32::from(b);
+        for _ in 0..8 {
+            c = if c & 1 != 0 {
+                0xEDB8_8320 ^ (c >> 1)
+            } else {
+                c >> 1
+            };
+        }
+    }
+    !c
+}
+
+/// A PNG chunk built to imitate the fixture's: length, kind, data, CRC-32.
+fn png_chunk(kind: &[u8; 4], data: &[u8]) -> Vec<u8> {
+    let mut out = (data.len() as u32).to_be_bytes().to_vec();
+    out.extend_from_slice(kind);
+    out.extend_from_slice(data);
+    out.extend_from_slice(&crc32(&out[4..]).to_be_bytes());
+    out
+}
+
+#[test]
+fn a_png_whose_image_data_is_in_two_runs_is_refused() {
+    // The image data of a PNG is one unbroken run of IDAT chunks, and a
+    // decoder reads the first run alone. With the image split around another
+    // chunk it fails, and the logo would be dropped without a word. No
+    // encoder writes such a file: it is refused here, where the reason can
+    // be given.
+    let idat = chunk(LOGO, 33).0;
+    let (head, pixels) = (LOGO[..33].to_vec(), &LOGO[41..41 + idat]);
+    let iend = png_chunk(b"IEND", b"");
+    // The builder against the file it imitates.
+    assert_eq!(crc32(b"IEND"), 0xAE42_6082);
+    assert_eq!(png_chunk(b"IDAT", pixels), LOGO[33..33 + 12 + idat]);
+    assert_eq!(iend, LOGO[33 + 12 + idat..]);
+    let text = png_chunk(b"tEXt", b"Comment\0x");
+
+    let cases = [
+        (
+            "a whole image, then more image data",
+            [
+                head.clone(),
+                png_chunk(b"IDAT", pixels),
+                text.clone(),
+                png_chunk(b"IDAT", &[0; 8]),
+                iend.clone(),
+            ]
+            .concat(),
+        ),
+        (
+            "an image split around another chunk",
+            [
+                head.clone(),
+                png_chunk(b"IDAT", &pixels[..idat / 2]),
+                text.clone(),
+                png_chunk(b"IDAT", &pixels[idat / 2..]),
+                iend.clone(),
+            ]
+            .concat(),
+        ),
+    ];
+    for (what, bytes) in &cases {
+        let err =
+            LogoConfig::from_bytes(bytes.clone()).expect_err(&format!("{what} must be refused"));
+        assert!(
+            matches!(err, qrkit::Error::LogoDecode(ref m) if m.contains("after other chunks")),
+            "{what}: {err}"
+        );
+    }
+    // Of those two, only the second fails to decode, the decoder stopping
+    // once the image is complete. They cannot be told apart without
+    // decoding, so this is a rule about the form of the file.
+    assert!(decode_rgba(ImageFormat::Png, &cases[0].1.clone()).is_ok());
+    assert!(decode_rgba(ImageFormat::Png, &cases[1].1.clone()).is_err());
+
+    // The ordinary shape, metadata after the image, is untouched.
+    let plain = [head, png_chunk(b"IDAT", pixels), text, iend].concat();
+    assert!(LogoConfig::from_bytes(plain).is_ok());
+}
