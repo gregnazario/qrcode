@@ -26,7 +26,12 @@ jobs:
 
       - uses: Swatinem/rust-cache@v2
 
+      # Pinned. Left to find the latest release itself, the action asks the
+      # GitHub API and, when that fails, silently installs a release from
+      # 2021 that cannot read this manifest (as happened on 2026-11-30).
       - uses: jetli/wasm-pack-action@v0.4.0
+        with:
+          version: v0.15.1
 
       - name: Build WASM package
         run: wasm-pack build crates/qrkit-wasm --target web --out-dir ../../web/pkg
