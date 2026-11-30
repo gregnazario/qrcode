@@ -1,2 +1,6 @@
 /target
 web/pkg
+
+# Browser tooling scratch output, and the smoke test's dependencies.
+.playwright-mcp/
+tests/web/node_modules/

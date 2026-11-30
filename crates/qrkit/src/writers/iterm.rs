@@ -1,4 +1,4 @@
-//! iTerm2 inline-image output (OSC 1337; https://iterm2.com/documentation-images.html).
+//! iTerm2 inline-image output (OSC 1337; <https://iterm2.com/documentation-images.html>).
 //!
 //! One OSC 1337 `File` command with a base64 PNG payload and `inline=1`,
 //! terminated by ST. Terminals: iTerm2, WezTerm, Konsole, mintty, others.

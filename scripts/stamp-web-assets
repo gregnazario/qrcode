@@ -1,0 +1,56 @@
+#!/bin/sh
+# Give the web app's assets a versioned URL.
+#
+# GitHub Pages caches each asset for ten minutes, independently. After a
+# deploy a returning visitor could therefore run a new app.js against a
+# stale WebAssembly module (or the reverse), which breaks as soon as the
+# two disagree about an API. A version in the URL makes every asset a new
+# resource, so a deploy is seen all at once or not at all.
+#
+# Usage: scripts/stamp-web-assets [version]   (default: the current commit)
+#
+# Run after the WebAssembly package is built, on files that are about to be
+# uploaded: it edits web/index.html, web/docs.html, web/app.js and
+# web/pkg/qrkit_wasm.js in place.
+set -eu
+
+version=${1:-$(git rev-parse --short=12 HEAD)}
+
+escape() {
+    # A version is a commit hash or a tag, but stay safe in shell and regex.
+    printf '%s' "$version" | sed 's/[^A-Za-z0-9._-]/_/g'
+}
+version=$(escape)
+[ -n "$version" ] || { echo "usage: $0 [version]" >&2; exit 2; }
+
+root=$(cd "$(dirname "$0")/.." && pwd)
+cd "$root"
+
+# Replace `href="x.css"` with `href="x.css?v=VERSION"`, leaving any existing
+# query untouched, and likewise for script sources and imports.
+perl -pi -e '
+    s{(href="(?:style|docs)\.css)(?:\?[^"]*)?(")}{$1?v='"$version"'$2}g;
+    s{(src="app\.js)(?:\?[^"]*)?(")}{$1?v='"$version"'$2}g;
+' web/index.html web/docs.html
+perl -pi -e '
+    s{(from "\./pkg/qrkit_wasm\.js)(?:\?[^"]*)?(")}{$1?v='"$version"'$2}g;
+' web/app.js
+# The loader locates the binary relative to its own URL.
+perl -pi -e '
+    s{(new URL\(\x27qrkit_wasm_bg\.wasm)(?:\?[^\x27]*)?(\x27)}{$1?v='"$version"'$2}g;
+' web/pkg/qrkit_wasm.js
+
+# Fail loudly if the generated loader ever changes shape and a substitution
+# silently stopped matching.
+missing=0
+check() {
+    if ! grep -q "?v=$version" "$1"; then
+        echo "$0: no versioned reference found in $1" >&2
+        missing=1
+    fi
+}
+check web/index.html
+check web/docs.html
+check web/app.js
+check web/pkg/qrkit_wasm.js
+[ "$missing" -eq 0 ]

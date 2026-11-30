@@ -8,7 +8,7 @@ edition = "2021"
 license = "MIT"
 repository = "https://github.com/gregnazario/qrcode"
 homepage = "https://gregnazario.github.io/qrcode/"
-rust-version = "1.75"
+rust-version = "1.85"
 
 [workspace.dependencies]
 qrcodegen = "1.8"
@@ -26,3 +26,11 @@ rqrr = { version = "0.11", default-features = false }
 lopdf = "0.42"
 clap_complete = "4"
 clap_mangen = "0.2"
+
+# Read only for builds of this workspace, so for the web app's WebAssembly
+# module and not for anyone installing the CLI: cross-crate inlining and
+# optimising for size take about a fifth off the module.
+[profile.release]
+lto = true
+codegen-units = 1
+opt-level = "z"

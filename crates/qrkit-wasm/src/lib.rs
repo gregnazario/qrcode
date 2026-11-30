@@ -118,7 +118,7 @@ pub fn render_to_bytes(
 /// The resolution and the margin can both arrive through a permalink, so
 /// neither can be trusted to be reasonable: this keeps a crafted link from
 /// locking up the tab.
-const MAX_PNG_SIDE_PX: u32 = 4096;
+pub const MAX_PNG_SIDE_PX: u32 = 4096;
 
 /// The widest margin a configuration may ask for, in modules.
 ///

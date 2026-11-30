@@ -1,0 +1,101 @@
+name: CI
+
+# Verification only. Deployment is handled by deploy-web.yml (web app) and
+# publish.yml (crates.io).
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+# Cancel superseded runs on the same ref instead of queueing them.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  rust:
+    name: Format, lint, test and docs
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: Swatinem/rust-cache@v2
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+
+      - name: Format
+        run: cargo fmt --all --check
+
+      - name: Lint
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+
+      - name: Test
+        run: cargo test --workspace --locked
+
+      # A warning in the docs is a broken link or untested example.
+      - name: Docs
+        run: cargo doc --workspace --no-deps --document-private-items
+        env:
+          RUSTDOCFLAGS: -D warnings
+
+  msrv:
+    name: Minimum supported Rust
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+
+      # Keep in step with `rust-version` in Cargo.toml: this is what makes
+      # the declared minimum true rather than aspirational.
+      - uses: dtolnay/rust-toolchain@1.85.0
+
+      # The published crates, as a downstream user would build them. The
+      # dev-dependencies need a newer compiler and are not exercised here.
+      - name: Check the published crates
+        run: cargo check -p qrkit -p qrkit-cli --locked
+
+  web:
+    name: Web app build and browser smoke test
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+
+      - uses: Swatinem/rust-cache@v2
+
+      # Pinned. Left to find the latest release itself, the action asks the
+      # GitHub API and, when that fails, silently installs a release from
+      # 2021 that cannot read this manifest (as happened on 2026-11-30).
+      - uses: jetli/wasm-pack-action@v0.4.0
+        with:
+          version: v0.15.1
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: tests/web/package-lock.json
+
+      - name: Build the WebAssembly package
+        run: wasm-pack build crates/qrkit-wasm --target web --out-dir ../../web/pkg
+
+      - name: Bundle size
+        run: ls -l web/pkg/qrkit_wasm_bg.wasm
+
+      # Google Chrome is preinstalled on the runner image.
+      - name: Install the smoke test's dependencies
+        run: npm ci --prefix tests/web
+
+      - name: Browser smoke test
+        run: node tests/web/smoke.mjs
