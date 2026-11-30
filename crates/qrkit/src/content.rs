@@ -279,7 +279,8 @@ fn mailto_addresses(to: &str) -> Result<String, Error> {
 fn validate_address(address: &str) -> Result<(), Error> {
     if address.chars().any(char::is_whitespace) {
         return Err(Error::Content(
-            "email address must not contain whitespace: give the address alone,              without a display name, and separate several addresses with commas"
+            "email address must not contain whitespace: give the address alone, without a \
+             display name, and separate several addresses with commas"
                 .into(),
         ));
     }

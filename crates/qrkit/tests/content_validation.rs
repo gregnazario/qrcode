@@ -214,5 +214,8 @@ fn email_addresses_are_encoded_into_the_link_rather_than_refused() {
             err.to_string().contains("must not contain"),
             "{to:?}: {err}"
         );
+        // Shown to the user as it is: no doubled spaces left by a broken
+        // line continuation.
+        assert!(!err.to_string().contains("  "), "{to:?}: {err}");
     }
 }
