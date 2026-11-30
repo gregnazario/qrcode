@@ -32,6 +32,10 @@ jobs:
         with:
           components: clippy, rustfmt
 
+      # The EPS format gate renders with Ghostscript, and insists on it in CI.
+      - name: Install Ghostscript
+        run: sudo apt-get install -y ghostscript
+
       - name: Format
         run: cargo fmt --all --check
 

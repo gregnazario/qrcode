@@ -20,6 +20,15 @@ pub fn rasterize(scene: &VectorScene, px: u32) -> Pixmap {
     qrkit::writers::raster::rasterize(scene, per_module)
 }
 
+/// Decode the first QR code in an 8-bit greyscale bitmap.
+pub fn decode_greyscale(w: usize, h: usize, gray: &[u8]) -> Option<String> {
+    let mut img = rqrr::PreparedImage::prepare_from_greyscale(w, h, |x, y| gray[y * w + x]);
+    let mut grids = img.detect_grids();
+    let grid = grids.pop()?;
+    let (_meta, content) = grid.decode().ok()?;
+    Some(content)
+}
+
 /// Decode the first QR code in a rasterized pixmap; panics on failure.
 pub fn decode(pm: &Pixmap) -> String {
     let w = pm.width() as usize;
@@ -32,15 +41,8 @@ pub fn decode(pm: &Pixmap) -> String {
             (0.299 * c.red() as f32 + 0.587 * c.green() as f32 + 0.114 * c.blue() as f32) as u8
         })
         .collect();
-    let mut img = rqrr::PreparedImage::prepare_from_greyscale(
-        pm.width() as usize,
-        pm.height() as usize,
-        |x, y| gray[y * w + x],
-    );
-    let mut grids = img.detect_grids();
-    let grid = grids
-        .pop()
-        .expect("no QR code detected in rasterized scene");
-    let (_meta, content) = grid.decode().expect("QR decode failed");
-    content
+    match decode_greyscale(w, pm.height() as usize, &gray) {
+        Some(content) => content,
+        None => panic!("no QR code detected in rasterized scene"),
+    }
 }
