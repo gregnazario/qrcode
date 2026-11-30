@@ -55,7 +55,7 @@ jobs:
 
       # Keep in step with `rust-version` in Cargo.toml: this is what makes
       # the declared minimum true rather than aspirational.
-      - uses: dtolnay/rust-toolchain@1.85.0
+      - uses: dtolnay/rust-toolchain@1.120.0
 
       # The published crates, as a downstream user would build them. The
       # dev-dependencies need a newer compiler and are not exercised here.
