@@ -3,14 +3,17 @@ import init, { generate, verify_scans } from "./pkg/qrkit_wasm.js";
 const TYPE_FIELDS = {
   text:   [{ name: "text", label: "Text", type: "textarea", value: "Hello, vector world" }],
   url:    [{ name: "url", label: "URL", type: "text", value: "example.com" }],
-  email:  [{ name: "to", label: "To", type: "email", value: "" },
+           // `multiple`: the library takes several addresses, separated by commas.
+  email:  [{ name: "to", label: "To", type: "email", value: "", multiple: true },
            { name: "subject", label: "Subject", type: "text", value: "" },
            { name: "body", label: "Body", type: "textarea", value: "" }],
   sms:    [{ name: "number", label: "Number", type: "text", value: "" },
            { name: "message", label: "Message", type: "text", value: "" }],
   phone:  [{ name: "number", label: "Number", type: "text", value: "" }],
   wifi:   [{ name: "ssid", label: "SSID", type: "text", value: "" },
-           { name: "password", label: "Password", type: "password", value: "" },
+           // Not a login: as a password field, browsers offer to save the
+           // network's password in the password manager.
+           { name: "password", label: "Password", type: "text", value: "" },
            { name: "encryption", label: "Encryption", type: "select", options: ["wpa", "wep", "nopass"], value: "wpa" },
            { name: "hidden", label: "Hidden network", type: "checkbox", value: false }],
   vcard:  [{ name: "name", label: "Full name", type: "text", value: "" },
@@ -65,8 +68,8 @@ function renderContentForm(type) {
     if (f.type === "checkbox") {
       return `<label class="check"><input type="checkbox" data-field="${f.name}" ${f.value ? "checked" : ""}/> ${f.label}</label>`;
     }
-    const step = f.type === "number" ? ' step="any"' : "";
-    return `<label>${f.label}<input type="${f.type}" data-field="${f.name}" value="${f.value}"${step}/></label>`;
+    const attrs = (f.type === "number" ? ' step="any"' : "") + (f.multiple ? " multiple" : "");
+    return `<label>${f.label}<input type="${f.type}" data-field="${f.name}" value="${f.value}"${attrs}/></label>`;
   }).join("");
   $("content-form").innerHTML = fields;
   $("content-form").querySelectorAll("[data-field]").forEach((el) => {
@@ -92,6 +95,15 @@ function collectContent() {
     content.emails = (content.emails || "").split(",").map((s) => s.trim()).filter(Boolean);
   }
   return content;
+}
+
+// A number field left empty or half-typed would reach the library as null
+// and come back as a complaint about the value's type. Say it plainly.
+function numberProblem() {
+  const bad = [...$("content-form").querySelectorAll('input[type="number"]')]
+    .find((el) => !Number.isFinite(el.valueAsNumber));
+  if (!bad) return null;
+  return `${bad.closest("label").firstChild.textContent.trim()} must be a number`;
 }
 
 function collectStyle() {
@@ -140,15 +152,16 @@ function showError(e) {
 
 function update() {
   const config = { content: collectContent(), style: collectStyle() };
+  const problem = numberProblem();
   let out;
+  if (problem) {
+    fail(problem);
+    return;
+  }
   try {
     out = generate(JSON.stringify(config), "svg");
   } catch (e) {
-    showError(e);
-    $("scan-badge").className = "";
-    $("scan-badge").textContent = "";
-    $("info-badge").textContent = "";
-    scheduleVerify(null);
+    fail(e);
     return;
   }
   $("qr").innerHTML = out.svg || "";
@@ -156,6 +169,14 @@ function update() {
   showMessages((out.warnings || []).map(String), "warn");
   syncPermalink(config);
   scheduleVerify(config);
+}
+
+function fail(e) {
+  showError(e);
+  $("scan-badge").className = "";
+  $("scan-badge").textContent = "";
+  $("info-badge").textContent = "";
+  scheduleVerify(null);
 }
 
 // ---- live scannability badge -------------------------------------------
@@ -192,7 +213,9 @@ function syncPermalink(config) {
 }
 
 function applyConfig(cfg) {
-  if (!cfg || !cfg.content || !TYPE_FIELDS[cfg.content.type]) return false;
+  // `Object.hasOwn`, not a lookup: "constructor" and "__proto__" are keys
+  // every object has.
+  if (!cfg || !cfg.content || !Object.hasOwn(TYPE_FIELDS, cfg.content.type)) return false;
   $("type").value = cfg.content.type;
   renderContentForm(cfg.content.type);
   $("content-form").querySelectorAll("[data-field]").forEach((el) => {
@@ -242,6 +265,11 @@ function smartBase() {
 
 function generateBytes(fmt) {
   const config = { content: collectContent(), style: collectStyle() };
+  const problem = numberProblem();
+  if (problem) {
+    showError(problem);
+    return null;
+  }
   let out;
   try {
     out = generate(JSON.stringify(config), fmt);

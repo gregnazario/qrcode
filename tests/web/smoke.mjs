@@ -317,6 +317,53 @@ async function runChecks(browser, origin) {
     });
   });
 
+  await check("a link naming something that is not a content type falls back to defaults", async () => {
+    // Keys every object has: a plain lookup would find them and hand the
+    // app something that is not a form definition.
+    const links = ["constructor", "__proto__", "toString"].map(
+      (type) => permalink(origin, { content: { type, text: "hi" }, style: {} }),
+    );
+    for (const link of links) {
+      await withTab(browser, link, async (page) => {
+        await settled(page);
+        expect((await input(page, "#type")) === "text", "did not fall back to the default content type");
+        expect((await page.locator("#warnings .error").count()) === 0, "an error was shown for it");
+      });
+    }
+    return `${links.length} links`;
+  });
+
+  await check("an empty number field is reported in plain words", async () => {
+    await withTab(browser, `${origin}/`, async (page) => {
+      await page.selectOption("#type", "geo");
+      await page.fill('[data-field="lat"]', "");
+      await page.locator("#warnings .error").waitFor();
+      const message = (await page.locator("#warnings .error").textContent()).trim();
+      expect(message === "Latitude must be a number", "the message is", message);
+    });
+  });
+
+  await check("the email field takes several addresses", async () => {
+    // An email input is invalid, to the browser, with a comma-separated
+    // list in it, unless it is marked as taking several.
+    await withTab(browser, `${origin}/`, async (page) => {
+      await page.selectOption("#type", "email");
+      const several = await page.evaluate(() => document.querySelector('[data-field="to"]').multiple);
+      expect(several, "the To field is not marked as taking several addresses");
+      await page.fill('[data-field="to"]', "ada@example.com, grace@example.org");
+      await settled(page);
+      expect(await page.evaluate(() => document.querySelector('[data-field="to"]').validity.valid), "the browser calls two addresses invalid");
+    });
+  });
+
+  await check("the WiFi password is an ordinary text field", async () => {
+    await withTab(browser, `${origin}/`, async (page) => {
+      await page.selectOption("#type", "wifi");
+      const type = await page.getAttribute('[data-field="password"]', "type");
+      expect(type === "text", "the password field's type is", type);
+    });
+  });
+
   await check("the PNG download is a valid image at the requested resolution", async () => {
     const page = app.page;
     const size = await matrixSize(page);
