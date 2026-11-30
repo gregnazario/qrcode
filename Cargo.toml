@@ -24,6 +24,10 @@ insta = "1"
 tiny-skia = "0.11"
 rqrr = { version = "0.11", default-features = false }
 lopdf = "0.42"
+# Test-only: independent renderers for the format gates (see
+# crates/qrkit/tests/format_gates.rs).
+resvg = { version = "0.50", default-features = false, features = ["raster-images"] }
+hayro = "0.9"
 clap_complete = "4"
 clap_mangen = "0.2"
 
