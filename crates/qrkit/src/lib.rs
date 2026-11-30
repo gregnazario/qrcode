@@ -78,3 +78,11 @@ pub enum Error {
     #[error("invalid style: {0}")]
     InvalidStyle(String),
 }
+
+// The library guide's examples are compiled as doc tests, so that they
+// cannot drift from the API. Only rustdoc looks at this, and only while it
+// collects doc tests: an ordinary build, and so the published crate, never
+// reads the file.
+#[cfg(doctest)]
+#[doc = include_str!("../../../docs/library.md")]
+mod library_guide {}
