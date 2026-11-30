@@ -2,6 +2,8 @@
 
 use crate::scene::ImageFormat;
 use crate::Error;
+use zune_jpeg::zune_core::bytestream::ZCursor;
+use zune_jpeg::JpegDecoder;
 
 /// Configuration for an embedded raster logo.
 #[derive(Debug, Clone, PartialEq)]
@@ -157,13 +159,18 @@ fn png_dimensions(data: &[u8]) -> Result<(u32, u32), Error> {
 
 /// Dimensions of a JPEG, from its frame header.
 fn jpeg_dimensions(data: &[u8]) -> Result<(u32, u32), Error> {
-    let mut dec = zune_jpeg::JpegDecoder::new(data);
+    let mut dec = jpeg_decoder(data);
     dec.decode_headers()
         .map_err(|e| Error::LogoDecode(e.to_string()))?;
-    let (w, h) = dec
-        .dimensions()
+    let info = dec
+        .info()
         .ok_or_else(|| Error::LogoDecode("jpeg dimensions unavailable".into()))?;
-    Ok((w as u32, h as u32))
+    Ok((u32::from(info.width), u32::from(info.height)))
+}
+
+/// A decoder over the bytes of a JPEG already in memory.
+fn jpeg_decoder(data: &[u8]) -> JpegDecoder<ZCursor<&[u8]>> {
+    JpegDecoder::new(ZCursor::new(data))
 }
 
 /// How a JPEG stores its samples, as far as a writer that passes the bytes
@@ -183,10 +190,10 @@ pub(crate) enum JpegSamples {
 /// Classify a JPEG by the colour space its samples are stored in.
 pub(crate) fn jpeg_samples(data: &[u8]) -> Result<JpegSamples, Error> {
     use zune_jpeg::zune_core::colorspace::ColorSpace;
-    let mut dec = zune_jpeg::JpegDecoder::new(data);
+    let mut dec = jpeg_decoder(data);
     dec.decode_headers()
         .map_err(|e| Error::LogoDecode(e.to_string()))?;
-    Ok(match dec.get_input_colorspace() {
+    Ok(match dec.input_colorspace() {
         Some(ColorSpace::Luma) => JpegSamples::Gray,
         Some(ColorSpace::YCbCr) => JpegSamples::YCbCr,
         _ => JpegSamples::NeedsConversion,
@@ -218,12 +225,13 @@ pub fn decode_rgba(format: ImageFormat, data: &[u8]) -> Result<(u32, u32, Vec<u8
             Ok((w, h, rgba))
         }
         ImageFormat::Jpeg => {
-            let mut dec = zune_jpeg::JpegDecoder::new(data);
+            let mut dec = jpeg_decoder(data);
             dec.decode_headers()
                 .map_err(|e| Error::LogoDecode(e.to_string()))?;
-            let (w, h) = dec
-                .dimensions()
+            let info = dec
+                .info()
                 .ok_or_else(|| Error::LogoDecode("jpeg dimensions unavailable".into()))?;
+            let (w, h) = (usize::from(info.width), usize::from(info.height));
             let raw = dec.decode().map_err(|e| Error::LogoDecode(e.to_string()))?;
             let rgba = match raw.len() / (w * h).max(1) {
                 4 => raw,
