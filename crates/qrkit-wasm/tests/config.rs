@@ -80,7 +80,7 @@ fn png_generation_from_json() {
     // Dimensions honor px: v1 (21 modules) + margin 4 -> 29 * 8 = 232 px.
     let dec = png::Decoder::new(std::io::Cursor::new(&bytes));
     let mut reader = dec.read_info().unwrap();
-    let mut buf = vec![0u8; reader.output_buffer_size()];
+    let mut buf = vec![0u8; reader.output_buffer_size().unwrap()];
     let info = reader.next_frame(&mut buf).unwrap();
     assert_eq!((info.width, info.height), (232, 232));
     // Default px = 24 when omitted.

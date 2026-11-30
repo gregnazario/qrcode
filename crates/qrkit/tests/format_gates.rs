@@ -118,8 +118,15 @@ impl Raster {
     }
 
     fn from_png(png: &[u8]) -> Raster {
-        let mut reader = png::Decoder::new(png).read_info().unwrap();
-        let mut buf = vec![0; reader.output_buffer_size()];
+        let mut reader = png::Decoder::new(std::io::Cursor::new(png))
+            .read_info()
+            .unwrap();
+        let mut buf = vec![
+            0;
+            reader
+                .output_buffer_size()
+                .expect("the image fits in memory")
+        ];
         let info = reader.next_frame(&mut buf).unwrap();
         let channels = match info.color_type {
             png::ColorType::Rgb => 3,
