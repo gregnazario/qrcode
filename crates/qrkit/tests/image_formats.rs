@@ -18,7 +18,7 @@ fn scene() -> qrkit::builder::QrImage {
 fn png_from(bytes: &[u8]) -> (u32, u32, Vec<u8>) {
     let dec = png::Decoder::new(std::io::Cursor::new(bytes));
     let mut reader = dec.read_info().unwrap();
-    let mut buf = vec![0u8; reader.output_buffer_size()];
+    let mut buf = vec![0u8; reader.output_buffer_size().unwrap()];
     let info = reader.next_frame(&mut buf).unwrap();
     (info.width, info.height, buf[..info.buffer_size()].to_vec())
 }
@@ -43,36 +43,61 @@ fn png_decodes_via_rqrr() {
 }
 
 #[test]
-fn kitty_payload_is_chunked_png() {
-    let bytes = kitty::write(&scene().scene, 8); // >1 chunk at this size
-    let s = String::from_utf8(bytes.to_vec()).unwrap();
+fn a_kitty_transmission_is_chunked_and_terminated() {
+    // Three chunks' worth of bytes that no encoder could shrink: the size of
+    // a rendered code depends on how well its PNG compresses, and this is a
+    // test of the transmission, not of the encoder.
+    let payload: Vec<u8> = (0..12_000u32)
+        .map(|i| (i.wrapping_mul(2_654_435_761) >> 13) as u8)
+        .collect();
+    let s = String::from_utf8(kitty::write_png(&payload)).unwrap();
     assert!(
         s.starts_with("\x1b_Ga=d,d=i,i=31,q=2\x1b\\"),
         "delete-first framing (single, response-suppressed)"
     );
-    // concatenate all payload segments after ';'
+    // The chunks carrying data, as (control keys, base64).
+    let chunks: Vec<(&str, &str)> = s
+        .split("\x1b\\")
+        .filter(|c| c.contains(';'))
+        .map(|c| c.split_once(';').unwrap())
+        .collect();
+    assert!(chunks.len() > 2, "this test wants the multi-chunk path");
+
+    // The payload arrives whole, and in pieces of at most 4096 bytes.
+    let b64: String = chunks.iter().map(|(_, data)| data.trim()).collect();
+    let reassembled = base64::engine::general_purpose::STANDARD
+        .decode(&b64)
+        .expect("payload is base64");
+    assert_eq!(reassembled, payload);
+    for (_, data) in &chunks {
+        assert!(data.trim().len() <= 4096, "a chunk over 4096 bytes");
+    }
+
+    // Every chunk but the last says more follows; the last, and only the
+    // last, says the transmission is complete. A transmission that never
+    // ends is buffered for ever and never displayed.
+    assert!(chunks[0].0.starts_with("\x1b_Ga=T,f=100,i=31,q=2,m=1"));
+    for (keys, _) in &chunks[..chunks.len() - 1] {
+        assert!(keys.ends_with(",m=1") || *keys == "\x1b_Gm=1", "{keys}");
+    }
+    assert_eq!(chunks.last().unwrap().0, "\x1b_Gm=0");
+}
+
+#[test]
+fn a_kitty_transmission_of_a_rendered_code_carries_a_png() {
+    let s = String::from_utf8(kitty::write(&scene().scene, 8)).unwrap();
+    assert!(s.starts_with("\x1b_Ga=d,d=i,i=31,q=2\x1b\\"));
+    assert!(s.ends_with("\x1b\\\n"), "closed, then a newline");
     let mut b64 = String::new();
-    for chunk in s.split("\x1b\\").filter(|c| c.starts_with("\x1b_G")) {
-        if let Some((_, data)) = chunk.split_once(';') {
-            b64.push_str(data);
-        }
+    for chunk in s.split("\x1b\\").filter(|c| c.contains(';')) {
+        b64.push_str(chunk.split_once(';').unwrap().1.trim());
     }
     let png_bytes = base64::engine::general_purpose::STANDARD
-        .decode(b64.trim())
+        .decode(&b64)
         .expect("payload is base64");
     assert_eq!(&png_bytes[0..8], b"\x89PNG\r\n\x1a\n", "payload is a PNG");
-    // every full chunk is ≤ 4096 bytes of base64, and the transmission
-    // terminates: exactly one chunk carries m=0 and it is the last.
-    let chunks: Vec<&str> = s.split("\x1b\\").filter(|c| c.contains(';')).collect();
-    assert!(chunks.len() > 1, "this test wants the multi-chunk path");
-    for chunk in &chunks {
-        if let Some((_, data)) = chunk.split_once(';') {
-            assert!(data.len() <= 4096, "chunk {} > 4096", data.len());
-        }
-    }
-    let terms = chunks.iter().filter(|c| c.contains("m=0")).count();
-    assert_eq!(terms, 1, "exactly one terminating m=0 chunk");
-    assert!(chunks.last().unwrap().contains("m=0"), "terminator is last");
+    let (w, h, _) = png_from(&png_bytes);
+    assert_eq!((w, h), (296, 296));
 }
 
 #[test]

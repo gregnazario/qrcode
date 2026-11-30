@@ -18,7 +18,12 @@ const CHUNK: usize = 4096;
 
 /// Render a scene as a kitty-graphics inline image at `px_per_module`.
 pub fn write(scene: &VectorScene, px_per_module: u32) -> Vec<u8> {
-    let b64 = base64::engine::general_purpose::STANDARD.encode(png::write(scene, px_per_module));
+    write_png(&png::write(scene, px_per_module))
+}
+
+/// Transmit an encoded PNG as a kitty-graphics inline image.
+pub fn write_png(png: &[u8]) -> Vec<u8> {
+    let b64 = base64::engine::general_purpose::STANDARD.encode(png);
 
     let mut out = String::new();
     // Delete any prior placement of this id. q=2 suppresses ALL responses —
