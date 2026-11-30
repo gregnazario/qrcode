@@ -1208,7 +1208,7 @@ dependencies = [
  "hayro",
  "insta",
  "lopdf",
- "png 0.17.16",
+ "png 0.18.1",
  "qrcodegen",
  "resvg",
  "rqrr",
@@ -1233,7 +1233,7 @@ name = "qrkit-wasm"
 version = "0.1.0"
 dependencies = [
  "base64",
- "png 0.17.16",
+ "png 0.18.1",
  "qrkit",
  "rqrr",
  "serde",
