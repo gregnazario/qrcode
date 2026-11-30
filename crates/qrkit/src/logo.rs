@@ -202,7 +202,10 @@ pub fn decode_rgba(format: ImageFormat, data: &[u8]) -> Result<(u32, u32, Vec<u8
             let mut reader = decoder
                 .read_info()
                 .map_err(|e| Error::LogoDecode(e.to_string()))?;
-            let mut buf = vec![0u8; reader.output_buffer_size()];
+            let size = reader
+                .output_buffer_size()
+                .ok_or_else(|| Error::LogoDecode("png is too large to decode".into()))?;
+            let mut buf = vec![0u8; size];
             let info = reader
                 .next_frame(&mut buf)
                 .map_err(|e| Error::LogoDecode(e.to_string()))?;
