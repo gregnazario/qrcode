@@ -1,4 +1,4 @@
-//! Kitty graphics protocol output (https://sw.kovidgoyal.net/kitty/graphics-protocol/).
+//! Kitty graphics protocol output (<https://sw.kovidgoyal.net/kitty/graphics-protocol/>).
 //!
 //! Transmits a PNG payload via APC escape sequences and displays it inline.
 //! The payload is base64 (no escape handling needed) and chunked to 4096

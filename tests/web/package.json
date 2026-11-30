@@ -1,0 +1,13 @@
+{
+  "name": "qrkit-web-tests",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Browser smoke test for the qrkit web app",
+  "type": "module",
+  "scripts": {
+    "test": "node smoke.mjs"
+  },
+  "devDependencies": {
+    "playwright-core": "1.65.1"
+  }
+}
