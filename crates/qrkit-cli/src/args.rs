@@ -27,8 +27,8 @@ pub struct Cli {
     pub output: Option<PathBuf>,
 
     /// Force output format: svg|pdf|eps|term|png|kitty|iterm|sixel|auto
-    /// (overrides extension). term = ANSI half-blocks (plain black on white
-    /// under NO_COLOR, unless a colour option is given); kitty/iterm/sixel are
+    /// (overrides extension). term = ANSI half-blocks (in the terminal's own
+    /// colours under NO_COLOR, unless a colour option is given); kitty/iterm/sixel are
     /// terminal image protocols. auto uses the terminal's image protocol when
     /// writing to a terminal that has one, and half-blocks otherwise (pipes,
     /// tmux/screen); it cannot be combined with --output.

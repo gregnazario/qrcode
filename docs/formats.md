@@ -74,8 +74,9 @@ $ qrkit url "https://example.com" --format sixel --px 16
   it is off, which a program cannot tell. GNU Screen has no passthrough,
   so nothing can be done for it
 - `term` honours [`NO_COLOR`](https://no-color.org/): with it set the
-  half-blocks are black on white, unless a colour was asked for on the
-  command line (`--fg`, `--bg`, `--gradient-to`, `--eye-color`,
+  half-blocks are drawn in the terminal's own colours — on a dark theme
+  that is a light code on a dark ground — unless a colour was asked for
+  on the command line (`--fg`, `--bg`, `--gradient-to`, `--eye-color`,
   `--eye-inner-color`)
 - Image protocols embed a PNG payload (`--px` resolution); colors, eye
   colors, gradients, and logos all carry over — module *shapes* render as

@@ -353,7 +353,7 @@ fn term_auto_falls_back_to_half_blocks_inside_multiplexers() {
 #[test]
 fn an_image_protocol_is_wrapped_for_tmux_passthrough() {
     use qrkit::writers::term_auto::wrap_for_multiplexer_with;
-    let in_tmux = |bytes: Vec<u8>| wrap_for_multiplexer_with(bytes, &|k| k == "TMUX");
+    let in_tmux = |bytes: Vec<u8>| wrap_for_multiplexer_with(bytes, &|| true);
     // Kitty's protocol: an APC, which both opens and closes with an escape.
     let kitty = b"\x1b_Ga=T,f=100,q=2;AAAA\x1b\\\n".to_vec();
     assert_eq!(
@@ -367,11 +367,32 @@ fn an_image_protocol_is_wrapped_for_tmux_passthrough() {
         in_tmux(iterm.clone()),
         b"\x1bPtmux;\x1b\x1b]1337;File=inline=1:QUJD\n\x07\x1b\\".to_vec()
     );
-    // Anywhere else: byte for byte as written. GNU Screen has no
-    // passthrough to wrap for.
-    assert_eq!(wrap_for_multiplexer_with(kitty.clone(), &|_| false), kitty);
-    assert_eq!(
-        wrap_for_multiplexer_with(iterm.clone(), &|k| k == "STY"),
-        iterm
-    );
+    // Not going through tmux: byte for byte as written.
+    assert_eq!(wrap_for_multiplexer_with(kitty.clone(), &|| false), kitty);
+}
+
+#[test]
+fn output_is_wrapped_only_when_it_goes_through_tmux() {
+    use qrkit::writers::term_auto::goes_through_tmux;
+    let inside = |tmux: Option<&str>, term: Option<&str>, sty: Option<&str>| {
+        goes_through_tmux(&|k| match k {
+            "TMUX" => tmux.map(str::to_string),
+            "TERM" => term.map(str::to_string),
+            "STY" => sty.map(str::to_string),
+            _ => None,
+        })
+    };
+    // A pane: tmux names its own terminal in TERM.
+    for term in ["screen", "screen-256color", "tmux-256color"] {
+        assert!(inside(Some("/tmp/s,0,0"), Some(term), None), "{term}");
+    }
+    // TMUX outlives tmux in what was started from a pane. A terminal
+    // emulator launched from tmux carries the variable and its own TERM:
+    // wrapping there would cost it its images.
+    assert!(!inside(Some("/tmp/s,0,0"), Some("xterm-256color"), None));
+    assert!(!inside(Some("/tmp/s,0,0"), Some("xterm-kitty"), None));
+    assert!(!inside(Some("/tmp/s,0,0"), None, None));
+    // Not tmux at all.
+    assert!(!inside(None, Some("screen"), None));
+    assert!(!inside(None, None, Some("/tmp/s")));
 }

@@ -15,10 +15,23 @@ pub enum TermImage {
     AnsiBlocks,
 }
 
-/// An image protocol's output as it must be written to the terminal: under
-/// tmux, wrapped for its passthrough.
+/// An image protocol's output as it must be written to the terminal: when
+/// it goes through tmux, wrapped for tmux's passthrough.
 pub fn wrap_for_multiplexer(sequence: Vec<u8>) -> Vec<u8> {
-    wrap_for_multiplexer_with(sequence, &|k| std::env::var_os(k).is_some())
+    wrap_for_multiplexer_with(sequence, &|| goes_through_tmux(&|k| std::env::var(k).ok()))
+}
+
+/// Whether this program's output goes through tmux.
+///
+/// `TMUX` is set inside tmux, but it also survives in the environment of
+/// anything started from a tmux pane: a terminal emulator launched from
+/// tmux and later used on its own still carries it, and wrapping for a
+/// tmux that is not there would cost it its images. A pane is recognisable
+/// by its `TERM`, which tmux always sets to a name of its own terminal,
+/// `screen` or `tmux`; such a terminal emulator has one of its own.
+pub fn goes_through_tmux(env: &dyn Fn(&str) -> Option<String>) -> bool {
+    let term_is = |prefix: &str| env("TERM").is_some_and(|term| term.starts_with(prefix));
+    env("TMUX").is_some() && (term_is("screen") || term_is("tmux"))
 }
 
 /// Testable core of [`wrap_for_multiplexer`]: `env` says whether a variable
@@ -29,9 +42,10 @@ pub fn wrap_for_multiplexer(sequence: Vec<u8>) -> Vec<u8> {
 /// when `allow-passthrough` is on (tmux 3.3 or later). With it off, tmux
 /// drops the whole block silently, which is no worse than the unwrapped
 /// sequence, which never got through either. GNU Screen has no such
-/// mechanism, so nothing is wrapped for it.
-pub fn wrap_for_multiplexer_with(sequence: Vec<u8>, env: &dyn Fn(&str) -> bool) -> Vec<u8> {
-    if !env("TMUX") {
+/// mechanism, so nothing is wrapped for it. `in_tmux` says whether the
+/// output goes through tmux; see [`goes_through_tmux`].
+pub fn wrap_for_multiplexer_with(sequence: Vec<u8>, in_tmux: &dyn Fn() -> bool) -> Vec<u8> {
+    if !in_tmux() {
         return sequence;
     }
     // A trailing line break is text that moves the cursor, not part of the
