@@ -23,7 +23,7 @@ wasm-bindgen = "0.2"
 insta = "1"
 tiny-skia = "0.11"
 rqrr = { version = "0.11", default-features = false }
-lopdf = "0.42"
+lopdf = "0.47"
 # Test-only: independent renderers for the format gates (see
 # crates/qrkit/tests/format_gates.rs).
 resvg = { version = "0.50", default-features = false, features = ["raster-images"] }
