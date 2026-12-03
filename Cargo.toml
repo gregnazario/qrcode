@@ -29,7 +29,7 @@ lopdf = "0.47"
 resvg = { version = "0.50", default-features = false, features = ["raster-images"] }
 hayro = "0.9"
 clap_complete = "4"
-clap_mangen = "0.2"
+clap_mangen = "0.3"
 
 # Read only for builds of this workspace, so for the web app's WebAssembly
 # module and not for anyone installing the CLI: cross-crate inlining and
